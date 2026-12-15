@@ -4,6 +4,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js'
 import campusModelUrl from './assets/campus_3d_prototype.glb?url'
+import kmutnbLogoUrl from './assets/kmutnb_logo.svg'
 import './App.css'
 
 type Projection = 'perspective' | 'isometric'
@@ -151,8 +152,8 @@ function App() {
     if (!mount) return
 
     const scene = new THREE.Scene()
-    scene.background = new THREE.Color('#eaf1ed')
-    scene.fog = new THREE.Fog('#eaf1ed', 34, 100)
+    scene.background = new THREE.Color('#faf6f2')
+    scene.fog = new THREE.Fog('#faf6f2', 34, 100)
 
     const perspectiveCamera = new THREE.PerspectiveCamera(38, 1, 0.1, 1000)
     perspectiveCamera.position.set(18, 18, 24)
@@ -191,7 +192,7 @@ function App() {
 
     const ground = new THREE.Mesh(
       new THREE.PlaneGeometry(180, 180),
-      new THREE.MeshStandardMaterial({ color: '#e3ebe5', roughness: 1 }),
+      new THREE.MeshStandardMaterial({ color: '#f3ece5', roughness: 1 }),
     )
     ground.rotation.x = -Math.PI / 2
     // The asset is centered in all three axes, so its base is usually below y = 0.
@@ -275,10 +276,12 @@ function App() {
         const bounds = new THREE.Box3().setFromObject(pivot)
         const size = bounds.getSize(new THREE.Vector3())
         const span = Math.max(size.x, size.y, size.z)
-        isometricCamera.left = -span * 0.72 * (mount.clientWidth / Math.max(mount.clientHeight, 1))
-        isometricCamera.right = -isometricCamera.left
-        isometricCamera.top = span * 0.72
-        isometricCamera.bottom = -isometricCamera.top
+        const aspect = mount.clientWidth / Math.max(mount.clientHeight, 1)
+        const halfH = span * (aspect < 1 ? 0.72 / Math.max(aspect, 0.52) : 0.72)
+        isometricCamera.left = -halfH * aspect
+        isometricCamera.right = halfH * aspect
+        isometricCamera.top = halfH
+        isometricCamera.bottom = -halfH
         isometricCamera.updateProjectionMatrix()
       }
       controls = new OrbitControls(activeCamera, renderer.domElement)
@@ -324,13 +327,15 @@ function App() {
       const width = mount.clientWidth
       const height = mount.clientHeight
       if (!width || !height) return
-      perspectiveCamera.aspect = width / height
+      const aspect = width / height
+      perspectiveCamera.aspect = aspect
       perspectiveCamera.updateProjectionMatrix()
       const span = modelReady ? Math.max(...new THREE.Box3().setFromObject(pivot).getSize(new THREE.Vector3()).toArray()) : 22
-      isometricCamera.left = -span * 0.72 * (width / height)
-      isometricCamera.right = span * 0.72 * (width / height)
-      isometricCamera.top = span * 0.72
-      isometricCamera.bottom = -span * 0.72
+      const halfH = span * (aspect < 1 ? 0.72 / Math.max(aspect, 0.52) : 0.72)
+      isometricCamera.left = -halfH * aspect
+      isometricCamera.right = halfH * aspect
+      isometricCamera.top = halfH
+      isometricCamera.bottom = -halfH
       isometricCamera.updateProjectionMatrix()
       renderer.setSize(width, height)
     }
@@ -374,17 +379,20 @@ function App() {
         const span = Math.max(calibratedSize.x, calibratedSize.y, calibratedSize.z)
         ground.position.y = calibratedBounds.min.y - Math.max(span * 0.004, 0.015)
         controls.target.copy(calibratedCenter)
-        perspectiveCamera.position.set(span * 0.92, span * 0.82, span * 1.18)
+        const aspect = mount.clientWidth / Math.max(mount.clientHeight, 1)
+        const halfH = span * (aspect < 1 ? 0.72 / Math.max(aspect, 0.52) : 0.72)
+        const zoomOut = aspect < 1 ? 1.15 : 1.0
+        perspectiveCamera.position.set(span * 0.92 * zoomOut, span * 0.82 * zoomOut, span * 1.18 * zoomOut)
         perspectiveCamera.far = Math.max(1000, span * 30)
         perspectiveCamera.updateProjectionMatrix()
         isometricCamera.position.copy(perspectiveCamera.position)
-        isometricCamera.left = -span * 0.72 * (mount.clientWidth / Math.max(mount.clientHeight, 1))
-        isometricCamera.right = -isometricCamera.left
-        isometricCamera.top = span * 0.72
-        isometricCamera.bottom = -span * 0.72
+        isometricCamera.left = -halfH * aspect
+        isometricCamera.right = halfH * aspect
+        isometricCamera.top = halfH
+        isometricCamera.bottom = -halfH
         isometricCamera.far = Math.max(1000, span * 30)
         isometricCamera.updateProjectionMatrix()
-        activeCamera.position.set(span * 0.92, span * 0.82, span * 1.18)
+        activeCamera.position.copy(perspectiveCamera.position)
         activeCamera.lookAt(calibratedCenter)
         controls.target.copy(calibratedCenter)
         controls.minDistance = span * 0.22
@@ -433,8 +441,8 @@ function App() {
         : { color: new THREE.Color(), intensity: 0 })
       materials.forEach((material) => {
         if (material instanceof THREE.MeshStandardMaterial) {
-          material.emissive.set('#83c99a')
-          material.emissiveIntensity = 0.55
+          material.emissive.set('#f26522')
+          material.emissiveIntensity = 0.45
         }
       })
       const box = new THREE.Box3().setFromObject(hit.object)
@@ -501,9 +509,9 @@ function App() {
   return (
     <main className="map-app" lang={language}>
       <header className="topbar">
-        <a className="brand" href="#home" aria-label="Campus Atlas home">
-          <span className="brand-mark"><span /></span>
-          <span>FIELDNOTES <small>ATLAS</small></span>
+        <a className="brand" href="#home" aria-label="KMUTNB Campus Map home">
+          <img className="brand-logo" src={kmutnbLogoUrl} alt="KMUTNB Logo" />
+          <span className="brand-sub"><small>{language === 'th' ? 'มจพ. · แผนที่ 3 มิติ' : '3D CAMPUS MAP'}</small></span>
         </a>
         <div className="topbar-center"><span className="live-dot" /> {t.campusView}</div>
         <div className="topbar-actions">

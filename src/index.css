@@ -2,8 +2,8 @@
 
 :root {
   font-family: 'DM Sans', 'Noto Sans Thai', 'Avenir Next', Avenir, sans-serif;
-  color: #1c2923;
-  background: #fbfcfa;
+  color: #241b16;
+  background: #ffffff;
   font-synthesis: none;
   text-rendering: optimizeLegibility;
   -webkit-font-smoothing: antialiased;
@@ -16,4 +16,4 @@
 html, body, #root { min-width: 320px; min-height: 100%; margin: 0; }
 body { min-height: 100svh; }
 button { font-family: inherit; }
-::selection { color: #284232; background: #dcebe0; }
+::selection { color: #ac3520; background: #fde6d8; }

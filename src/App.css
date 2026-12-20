@@ -75,9 +75,11 @@
 .stage-topline span:first-child { display: flex; align-items: center; gap: 9px; }
 .stage-topline i { width: 5px; height: 5px; }
 .stage-topline b { font-size: 13px; margin-left: 8px; color: var(--orange); }
-.projection-switch { display: inline-flex; align-items: center; gap: 2px; padding: 3px; border: 1px solid #eadad0; border-radius: 5px; background: rgba(255,255,255,.9); }
-.projection-switch button { border: 0; border-radius: 3px; background: transparent; padding: 5px 9px; color: #8c7b70; font: 700 8px 'DM Sans', 'Noto Sans Thai', sans-serif; letter-spacing: .06em; cursor: pointer; }
-.projection-switch button.active { background: var(--orange); color: #ffffff; box-shadow: 0 1px 4px rgba(242, 101, 34, .28); }
+.stage-switches { display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.xr-switch, .projection-switch { display: inline-flex; align-items: center; gap: 2px; padding: 3px; border: 1px solid #eadad0; border-radius: 5px; background: rgba(255,255,255,.9); }
+.xr-switch button, .projection-switch button { border: 0; border-radius: 3px; background: transparent; padding: 5px 9px; color: #8c7b70; font: 700 8px 'DM Sans', 'Noto Sans Thai', sans-serif; letter-spacing: .06em; cursor: pointer; }
+.xr-switch button.active, .projection-switch button.active { background: var(--orange); color: #ffffff; box-shadow: 0 1px 4px rgba(242, 101, 34, .28); }
+.xr-notice { margin: 0 4px 10px; padding: 7px 11px; border-radius: 5px; background: var(--orange-soft); border: 1px solid #f4b28f; color: var(--orange-deep); font-size: 11px; font-weight: 600; }
 .canvas-wrap { position: relative; flex: 1; min-height: 460px; overflow: hidden; border: 1px solid #ecdccf; border-radius: 6px; background: #faf6f2; box-shadow: 0 8px 35px rgba(84, 46, 22, .06); }
 .canvas-wrap canvas { display: block; width: 100%; height: 100%; outline: none; touch-action: none; }
 .load-status { position: absolute; z-index: 1; inset: 0; display: flex; flex-direction: column; justify-content: center; align-items: center; gap: 7px; background: #faf6f2; color: #4f3d33; pointer-events: none; }

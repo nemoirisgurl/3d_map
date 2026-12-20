@@ -144,6 +144,10 @@ function App() {
   const [projection, setProjection] = useState<Projection>('isometric')
   const [language, setLanguage] = useState<'th' | 'en'>('th')
   const [selectedPart, setSelectedPart] = useState<SelectedPart | null>(null)
+  const [xrSupport, setXrSupport] = useState<{ ar: boolean; vr: boolean }>({ ar: false, vr: false })
+  const [xrMode, setXrMode] = useState<'none' | 'ar' | 'vr'>('none')
+  const [xrNotice, setXrNotice] = useState<string | null>(null)
+  const xrSessionRef = useRef<XRSession | null>(null)
   const t = uiText[language]
   const selectedName = selectedPart ? selectedPart[language] : t.selectedArea
 
@@ -162,13 +166,15 @@ function App() {
     let activeCamera: THREE.Camera = isometricCamera
     let projectionMode: Projection = 'isometric'
 
-    const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false })
+    const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true })
     renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2))
     renderer.shadowMap.enabled = true
     renderer.shadowMap.type = THREE.PCFSoftShadowMap
     renderer.outputColorSpace = THREE.SRGBColorSpace
     renderer.toneMapping = THREE.ACESFilmicToneMapping
     renderer.toneMappingExposure = 1.15
+    renderer.xr.enabled = true
+    renderer.xr.setReferenceSpaceType('local-floor')
     mount.appendChild(renderer.domElement)
 
     const pmrem = new THREE.PMREMGenerator(renderer)
@@ -213,6 +219,53 @@ function App() {
     const pivot = new THREE.Group()
     pivot.name = 'Campus model pivot'
     scene.add(pivot)
+
+    // WebXR AR/VR controllers & reticle
+    const reticle = new THREE.Mesh(
+      new THREE.RingGeometry(0.12, 0.16, 32).rotateX(-Math.PI / 2),
+      new THREE.MeshBasicMaterial({ color: '#f26522' }),
+    )
+    reticle.matrixAutoUpdate = false
+    reticle.visible = false
+    scene.add(reticle)
+
+    const controller0 = renderer.xr.getController(0)
+    const controller1 = renderer.xr.getController(1)
+    const laserGeom = new THREE.BufferGeometry().setFromPoints([
+      new THREE.Vector3(0, 0, 0),
+      new THREE.Vector3(0, 0, -5),
+    ])
+    const laserMat = new THREE.LineBasicMaterial({ color: '#f26522' })
+    controller0.add(new THREE.Line(laserGeom, laserMat))
+    controller1.add(new THREE.Line(laserGeom.clone(), laserMat))
+    scene.add(controller0)
+    scene.add(controller1)
+
+    let hitTestSource: XRHitTestSource | null = null
+    let hitTestRequested = false
+    let arPlaced = false
+    const defaultBg = new THREE.Color('#faf6f2')
+    const defaultFog = new THREE.Fog('#faf6f2', 34, 100)
+
+    const onXrSelect = (event: { target: THREE.Object3D }) => {
+      if (!modelReady) return
+      if (xrSessionRef.current && reticle.visible && !arPlaced) {
+        pivot.position.setFromMatrixPosition(reticle.matrix)
+        arPlaced = true
+        reticle.visible = false
+        return
+      }
+      const tempMatrix = new THREE.Matrix4().identity().extractRotation(event.target.matrixWorld)
+      raycaster.ray.origin.setFromMatrixPosition(event.target.matrixWorld)
+      raycaster.ray.direction.set(0, 0, -1).applyMatrix4(tempMatrix)
+      const hit = raycaster.intersectObject(pivot, true).find((item) => item.object instanceof THREE.Mesh)
+      if (hit && hit.object instanceof THREE.Mesh) {
+        const partInfo = findPartInfo(hit.object)
+        setSelectedPart(partInfo)
+      }
+    }
+    controller0.addEventListener('select', onXrSelect)
+    controller1.addEventListener('select', onXrSelect)
 
     const raycaster = new THREE.Raycaster()
     const pointer = new THREE.Vector2()
@@ -455,9 +508,36 @@ function App() {
     renderer.domElement.addEventListener('pointerdown', onPointerDown)
     renderer.domElement.addEventListener('pointerup', onPointerUp)
 
-    let frame = 0
-    const animate = () => {
-      frame = requestAnimationFrame(animate)
+    const animate = (_time?: number, xrFrame?: XRFrame) => {
+      if (renderer.xr.isPresenting && xrFrame) {
+        const session = renderer.xr.getSession()
+        if (session && !hitTestRequested) {
+          hitTestRequested = true
+          session.requestReferenceSpace('viewer').then((refSpace) => {
+            session.requestHitTestSource?.({ space: refSpace })?.then((source) => {
+              hitTestSource = source
+            }).catch(() => {})
+          }).catch(() => {})
+        }
+        if (hitTestSource && !arPlaced) {
+          const refSpace = renderer.xr.getReferenceSpace()
+          if (refSpace) {
+            const hits = xrFrame.getHitTestResults(hitTestSource)
+            if (hits.length > 0) {
+              const pose = hits[0].getPose(refSpace)
+              if (pose) {
+                reticle.visible = true
+                reticle.matrix.fromArray(pose.transform.matrix)
+              }
+            } else {
+              reticle.visible = false
+            }
+          }
+        }
+        renderer.render(scene, activeCamera)
+        return
+      }
+
       if (focusProgress < 1) {
         focusProgress = Math.min(1, focusProgress + 0.055)
         const eased = focusProgress * focusProgress * (3 - 2 * focusProgress)
@@ -477,11 +557,87 @@ function App() {
       }
       renderer.render(scene, activeCamera)
     }
-    animate()
+    renderer.setAnimationLoop(animate)
+
+    if (navigator.xr) {
+      Promise.all([
+        navigator.xr.isSessionSupported('immersive-ar').catch(() => false),
+        navigator.xr.isSessionSupported('immersive-vr').catch(() => false),
+      ]).then(([ar, vr]) => {
+        if (!disposed) setXrSupport({ ar, vr })
+      })
+    }
+
+    const startXrSession = async (mode: 'ar' | 'vr') => {
+      if (!navigator.xr) {
+        setXrNotice(language === 'th' ? 'เบราว์เซอร์นี้ไม่รองรับ WebXR' : 'WebXR is not supported in this browser')
+        return
+      }
+      if (xrSessionRef.current) {
+        await xrSessionRef.current.end()
+        return
+      }
+      const sessionType = mode === 'ar' ? 'immersive-ar' : 'immersive-vr'
+      const supported = await navigator.xr.isSessionSupported(sessionType).catch(() => false)
+      if (!supported) {
+        setXrNotice(
+          language === 'th'
+            ? `อุปกรณ์นี้ยังไม่รองรับโหมด ${mode.toUpperCase()} (ต้องใช้แว่น XR/VR หรืออุปกรณ์ที่รองรับ)`
+            : `${mode.toUpperCase()} mode is not supported on this device`,
+        )
+        return
+      }
+      setXrNotice(null)
+      const sessionInit: XRSessionInit = mode === 'ar'
+        ? { optionalFeatures: ['local-floor', 'hit-test', 'dom-overlay'], domOverlay: { root: document.body } }
+        : { optionalFeatures: ['local-floor', 'bounded-floor', 'hand-tracking'] }
+      const session = await navigator.xr.requestSession(sessionType, sessionInit)
+      xrSessionRef.current = session
+      setXrMode(mode)
+      hitTestRequested = false
+      hitTestSource = null
+      arPlaced = false
+
+      if (mode === 'ar') {
+        scene.background = null
+        scene.fog = null
+        ground.visible = false
+        pivot.scale.setScalar(0.08)
+        pivot.position.set(0, 0, -1.6)
+      } else {
+        scene.background = defaultBg
+        scene.fog = defaultFog
+        ground.visible = true
+        pivot.scale.setScalar(0.15)
+        pivot.position.set(0, 0.85, -2.4)
+      }
+
+      session.addEventListener('end', () => {
+        xrSessionRef.current = null
+        hitTestSource = null
+        hitTestRequested = false
+        arPlaced = false
+        reticle.visible = false
+        scene.background = defaultBg
+        scene.fog = defaultFog
+        ground.visible = true
+        pivot.scale.setScalar(1)
+        pivot.position.set(0, 0, 0)
+        setXrMode('none')
+      })
+
+      await renderer.xr.setSession(session)
+    }
+    ;(window as unknown as { __startXrSession?: (m: 'ar' | 'vr') => Promise<void> }).__startXrSession = startXrSession
 
     return () => {
       disposed = true
-      cancelAnimationFrame(frame)
+      renderer.setAnimationLoop(null)
+      controller0.removeEventListener('select', onXrSelect)
+      controller1.removeEventListener('select', onXrSelect)
+      if (xrSessionRef.current) {
+        xrSessionRef.current.end().catch(() => {})
+      }
       resizeObserver.disconnect()
       renderer.domElement.removeEventListener('pointerdown', onPointerDown)
       renderer.domElement.removeEventListener('pointerup', onPointerUp)
@@ -555,10 +711,31 @@ function App() {
         </aside>
 
         <div className="map-stage">
-          <div className="stage-topline"><span><i /> {t.modelView}</span><div className="projection-switch" aria-label={language === 'th' ? 'มุมมองกล้อง' : 'Camera projection'}>
-            <button className={projection === 'perspective' ? 'active' : ''} type="button" onClick={() => chooseProjection('perspective')}>{t.perspective}</button>
-            <button className={projection === 'isometric' ? 'active' : ''} type="button" onClick={() => chooseProjection('isometric')}>{t.isometric}</button>
+          <div className="stage-topline"><span><i /> {t.modelView}</span><div className="stage-switches">
+            <div className="xr-switch" aria-label="WebXR AR/VR">
+              <button
+                type="button"
+                className={xrMode === 'ar' ? 'active' : ''}
+                title={xrSupport.ar ? 'Enter AR' : 'AR requires WebXR device'}
+                onClick={() => (window as unknown as { __startXrSession?: (m: 'ar' | 'vr') => void }).__startXrSession?.('ar')}
+              >
+                {xrMode === 'ar' ? 'EXIT AR' : 'AR'}
+              </button>
+              <button
+                type="button"
+                className={xrMode === 'vr' ? 'active' : ''}
+                title={xrSupport.vr ? 'Enter VR' : 'VR requires WebXR headset'}
+                onClick={() => (window as unknown as { __startXrSession?: (m: 'ar' | 'vr') => void }).__startXrSession?.('vr')}
+              >
+                {xrMode === 'vr' ? 'EXIT VR' : 'VR'}
+              </button>
+            </div>
+            <div className="projection-switch" aria-label={language === 'th' ? 'มุมมองกล้อง' : 'Camera projection'}>
+              <button className={projection === 'perspective' ? 'active' : ''} type="button" onClick={() => chooseProjection('perspective')}>{t.perspective}</button>
+              <button className={projection === 'isometric' ? 'active' : ''} type="button" onClick={() => chooseProjection('isometric')}>{t.isometric}</button>
+            </div>
           </div></div>
+          {xrNotice && <div className="xr-notice" role="status">{xrNotice}</div>}
           <div className="canvas-wrap" ref={mountRef} aria-label="Interactive 3D campus map" role="application">
             {loadState !== 'ready' && (
               <div className={`load-status ${loadState}`}>

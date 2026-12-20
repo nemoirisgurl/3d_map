@@ -23,6 +23,9 @@ type MapApi = {
   setExteriorVisible: (visible: boolean) => void
   moveElevatorToFloor: (floor: 1 | 2 | 3 | 4 | 5 | 6) => void
   focusRoom: (query: string) => boolean
+  toggleFirstPerson: () => void
+  setJoystick: (x: number, y: number) => void
+  interactFirstPerson: () => void
 }
 
 const buildingNames: Record<string, { th: string; en: string }> = {
@@ -91,6 +94,8 @@ const uiText = {
     elevatorLabel: 'ลิฟต์ฝั่งตะวันออก (2 ตัว)', floorPrefix: 'ชั้น',
     roomSearchLabel: 'ค้นหา / กดเลือกหมายเลขห้อง', roomPlaceholder: 'พิมพ์เลขห้อง เช่น 601, 504', go: 'ไปที่ห้อง',
     roomNotFound: 'ไม่พบห้องหมายเลขนี้', readyStatus: 'พร้อมใช้งาน',
+    firstPersonBtn: 'โหมดเดินสำรวจ (1st Person)', exitFirstPersonBtn: 'ออกจากโหมดเดินสำรวจ',
+    fpWalk: 'เดิน', fpInteract: 'โต้ตอบ', fpExit: 'ออกจากตึก', fpClickLook: 'คลิกหน้าจอเพื่อหันมุมกล้อง',
   },
   en: {
     campusView: 'CAMPUS SPATIAL VIEW', reset: 'Reset view', campusMap: 'CAMPUS MAP',
@@ -107,6 +112,8 @@ const uiText = {
     elevatorLabel: 'EAST ELEVATORS (2 CARS)', floorPrefix: 'F',
     roomSearchLabel: 'SEARCH / SELECT ROOM', roomPlaceholder: 'Room no. e.g. 601, 504', go: 'Go',
     roomNotFound: 'Room not found', readyStatus: 'Active',
+    firstPersonBtn: 'First-Person Walk', exitFirstPersonBtn: 'Exit First-Person',
+    fpWalk: 'Walk', fpInteract: 'Interact', fpExit: 'Exit Building', fpClickLook: 'Click view to look around',
   },
 }
 
@@ -212,6 +219,9 @@ function App() {
   const [roomQuery, setRoomQuery] = useState<string>('')
   const [selectedRoomCode, setSelectedRoomCode] = useState<string | null>(null)
   const [roomSearchError, setRoomSearchError] = useState<string | null>(null)
+  const [firstPersonMode, setFirstPersonMode] = useState<boolean>(false)
+  const [fpInteractLabel, setFpInteractLabel] = useState<string | null>(null)
+  const [joyKnob, setJoyKnob] = useState<{ x: number; y: number }>({ x: 0, y: 0 })
   const xrSessionRef = useRef<XRSession | null>(null)
   const t = uiText[language]
   const selectedName = selectedPart ? selectedPart[language] : t.selectedArea
@@ -294,7 +304,27 @@ function App() {
     let indoorLoaded = false
     let indoorLoading = false
     const indoorFloors: Record<number, THREE.Object3D> = {}
+    const floorExtFacades: THREE.Object3D[] = []
+    let roofExtFacade: THREE.Object3D | null = null
+    let currentFloorSelection: FloorSelection = 'all'
+    let currentExteriorVisible = false
     let exteriorShellObj: THREE.Object3D | null = null
+    let indoorScale = 0.22
+    let isFirstPerson = false
+    let fpYaw = 0
+    let fpPitch = 0
+    let fpLastInteractMesh: THREE.Mesh | null = null
+    const fpKeys = new Set<string>()
+    const fpJoystick = { x: 0, y: 0 }
+    let touchLookId: number | null = null
+    let touchLookX = 0
+    let touchLookY = 0
+    let prevTime = performance.now()
+    const fpForward = new THREE.Vector3()
+    const fpRight = new THREE.Vector3()
+    const fpMove = new THREE.Vector3()
+    const fpRayOrigin = new THREE.Vector3()
+    const fpRayDir = new THREE.Vector3()
     let elevatorEast1: { obj: THREE.Object3D; baseY: number; targetY: number } | null = null
     let elevatorEast2: { obj: THREE.Object3D; baseY: number; targetY: number } | null = null
     const roomMeshes: Array<{ code: string; floor: number; mesh: THREE.Mesh }> = []
@@ -335,7 +365,7 @@ function App() {
     const onXrSelect = (event: { target: THREE.Object3D }) => {
       if (!modelReady) return
       if (xrSessionRef.current && reticle.visible && !arPlaced) {
-        pivot.position.setFromMatrixPosition(reticle.matrix)
+        activeRoot.position.setFromMatrixPosition(reticle.matrix)
         arPlaced = true
         reticle.visible = false
         return
@@ -343,8 +373,19 @@ function App() {
       const tempMatrix = new THREE.Matrix4().identity().extractRotation(event.target.matrixWorld)
       raycaster.ray.origin.setFromMatrixPosition(event.target.matrixWorld)
       raycaster.ray.direction.set(0, 0, -1).applyMatrix4(tempMatrix)
-      const hit = raycaster.intersectObject(pivot, true).find((item) => item.object instanceof THREE.Mesh)
+      const hit = raycaster.intersectObject(activeRoot, true).find((item) => item.object instanceof THREE.Mesh)
       if (hit && hit.object instanceof THREE.Mesh) {
+        if (activeRoot === indoorPivot && (hit.object.name === 'Elevator_East_1' || hit.object.name === 'Elevator_East_2')) {
+          const curFl = currentFloorSelection === 'all' ? 1 : currentFloorSelection
+          const nextFl = ((curFl % 6) + 1) as 1 | 2 | 3 | 4 | 5 | 6
+          setIndoorFloor(nextFl)
+          applyIndoorFloor(nextFl)
+          mapApi.moveElevatorToFloor(nextFl)
+          const vrScale = 1 / Math.max(indoorScale, 0.05)
+          indoorPivot.position.y = -((nextFl - 1) * 4.0 + 0.22) * vrScale
+        } else {
+          highlightMesh(hit.object)
+        }
         const partInfo = findPartInfo(hit.object)
         setSelectedPart(partInfo)
       }
@@ -451,17 +492,30 @@ function App() {
     }
 
     const applyIndoorFloor = (floor: FloorSelection) => {
+      currentFloorSelection = floor
       Object.entries(indoorFloors).forEach(([numStr, obj]) => {
         const num = Number(numStr)
         obj.visible = floor === 'all' || num === floor
       })
+      if (roofExtFacade) {
+        roofExtFacade.visible = currentExteriorVisible && floor === 'all'
+      }
     }
 
     const applyExteriorVisible = (visible: boolean) => {
+      currentExteriorVisible = visible
+      floorExtFacades.forEach((obj) => {
+        obj.visible = visible
+      })
+      if (roofExtFacade) {
+        roofExtFacade.visible = visible && currentFloorSelection === 'all'
+      }
       if (exteriorShellObj) {
         exteriorShellObj.traverse((child) => {
           if (child.name === 'Elevator_East_1' || child.name === 'Elevator_East_2' || child.name === 'Ext_Elevator_Rails') {
             child.visible = true
+          } else if (child === roofExtFacade) {
+            child.visible = visible && currentFloorSelection === 'all'
           } else if (child !== exteriorShellObj) {
             child.visible = visible
           }
@@ -495,6 +549,7 @@ function App() {
         pivot.visible = false
         indoorPivot.visible = true
         activeRoot = indoorPivot
+        scene.fog = new THREE.Fog('#faf6f2', 75, 220)
         setIndoorBuildingId('81')
         setIndoorFloor('all')
         setShowExterior(false)
@@ -528,6 +583,8 @@ function App() {
             const fMatch = child.name.match(/^Floor_0(\d)$/)
             if (fMatch) indoorFloors[Number(fMatch[1])] = child
             if (child.name === 'Exterior_Shell') exteriorShellObj = child
+            if (/^F0\d_Ext_Facade$/.test(child.name)) floorExtFacades.push(child)
+            if (child.name === 'Roof_Ext_Facade') roofExtFacade = child
             if (child.name === 'Elevator_East_1') {
               elevatorEast1 = { obj: child, baseY: child.position.y, targetY: child.position.y }
             }
@@ -558,6 +615,7 @@ function App() {
           const size = bounds.getSize(new THREE.Vector3())
           const longestSide = Math.max(size.x, size.y, size.z)
           const scale = longestSide > 0 ? 22 / longestSide : 1
+          indoorScale = scale
           calibration.scale.setScalar(scale)
           calibration.position.copy(center).multiplyScalar(-scale)
           indoorPivot.add(calibration)
@@ -584,10 +642,76 @@ function App() {
       )
     }
 
+    const exitFirstPerson = (restoreOverview = true) => {
+      if (!isFirstPerson) return
+      isFirstPerson = false
+      setFirstPersonMode(false)
+      setFpInteractLabel(null)
+      fpKeys.clear()
+      if (document.pointerLockElement === renderer.domElement) {
+        document.exitPointerLock()
+      }
+      perspectiveCamera.rotation.set(0, 0, 0)
+      perspectiveCamera.near = 0.1
+      perspectiveCamera.updateProjectionMatrix()
+      scene.background = defaultBg
+      scene.fog = activeRoot === indoorPivot ? new THREE.Fog('#faf6f2', 75, 220) : defaultFog
+      controls.enabled = true
+      if (restoreOverview && activeRoot === indoorPivot) {
+        frameActiveRoot(indoorOverviewTarget, indoorOverviewCamPos, indoorGroundY)
+      }
+    }
+
+    const placeAvatarOnFloor = (floorNum: number) => {
+      const targetFloor = indoorFloors[floorNum] ? floorNum : 1
+      const slab = indoorFloors[targetFloor]?.children.find((c) => c.name.endsWith('_Slab'))
+      indoorPivot.updateMatrixWorld(true)
+      let floorTopY = indoorGroundY + 0.3
+      if (slab) {
+        const box = new THREE.Box3().setFromObject(slab)
+        floorTopY = box.max.y
+      }
+      const eyeHeight = 1.65 * indoorScale
+      perspectiveCamera.position.set(0, floorTopY + eyeHeight, 0)
+      fpYaw = -Math.PI / 2
+      fpPitch = 0
+      perspectiveCamera.rotation.order = 'YXZ'
+      perspectiveCamera.rotation.y = fpYaw
+      perspectiveCamera.rotation.x = fpPitch
+    }
+
+    const enterFirstPerson = () => {
+      if (activeRoot !== indoorPivot || !indoorLoaded) return
+      if (projectionMode !== 'perspective') {
+        setProjectionMode('perspective')
+        setProjection('perspective')
+      }
+      const targetFloor = currentFloorSelection === 'all' ? 1 : currentFloorSelection
+      if (currentFloorSelection === 'all') {
+        setIndoorFloor(targetFloor)
+        applyIndoorFloor(targetFloor)
+      }
+      isFirstPerson = true
+      setFirstPersonMode(true)
+      controls.enabled = false
+      perspectiveCamera.near = 0.02
+      perspectiveCamera.updateProjectionMatrix()
+      scene.background = new THREE.Color('#dfe6ec')
+      scene.fog = new THREE.Fog('#dfe6ec', 45, 160)
+      focusProgress = 1
+      labelAnchor = null
+      if (spatialLabelRef.current) spatialLabelRef.current.style.display = 'none'
+      placeAvatarOnFloor(targetFloor)
+      renderer.domElement.requestPointerLock?.()
+    }
+
     const exitIndoor = () => {
+      exitFirstPerson(false)
       indoorPivot.visible = false
       pivot.visible = true
       activeRoot = pivot
+      scene.background = defaultBg
+      scene.fog = defaultFog
       setIndoorBuildingId(null)
       setSelectedRoomCode(null)
       setRoomSearchError(null)
@@ -622,6 +746,9 @@ function App() {
       setIndoorFloor: (floor) => {
         setIndoorFloor(floor)
         applyIndoorFloor(floor)
+        if (isFirstPerson && floor !== 'all') {
+          placeAvatarOnFloor(floor)
+        }
       },
       setExteriorVisible: (visible) => {
         setShowExterior(visible)
@@ -632,6 +759,19 @@ function App() {
         // Blender floor spacing is 4.0m; Elevator_East_1 starts at Floor 1, Elevator_East_2 at Floor 4
         if (elevatorEast1) elevatorEast1.targetY = elevatorEast1.baseY + (floor - 1) * 4.0
         if (elevatorEast2) elevatorEast2.targetY = elevatorEast2.baseY + (floor - 4) * 4.0
+      },
+      toggleFirstPerson: () => {
+        if (isFirstPerson) exitFirstPerson(true)
+        else enterFirstPerson()
+      },
+      setJoystick: (x, y) => {
+        fpJoystick.x = x
+        fpJoystick.y = y
+      },
+      interactFirstPerson: () => {
+        if (isFirstPerson && fpLastInteractMesh) {
+          triggerFpInteract()
+        }
       },
       focusRoom: (query) => {
         const clean = query.trim().toLowerCase()
@@ -757,8 +897,83 @@ function App() {
       },
     )
 
-    const onPointerDown = (event: PointerEvent) => pointerDown.set(event.clientX, event.clientY)
+    const triggerFpInteract = () => {
+      if (!fpLastInteractMesh) return
+      const targetMesh = fpLastInteractMesh
+      if (targetMesh.name === 'Elevator_East_1' || targetMesh.name === 'Elevator_East_2') {
+        const curFl = currentFloorSelection === 'all' ? 1 : currentFloorSelection
+        const nextFl = ((curFl % 6) + 1) as 1 | 2 | 3 | 4 | 5 | 6
+        setIndoorFloor(nextFl)
+        applyIndoorFloor(nextFl)
+        mapApi.moveElevatorToFloor(nextFl)
+        placeAvatarOnFloor(nextFl)
+        setSelectedPart(findPartInfo(targetMesh))
+      } else {
+        highlightMesh(targetMesh)
+        const info = findPartInfo(targetMesh)
+        setSelectedPart(info)
+        setRoomSearchError(null)
+        if (targetMesh.name.startsWith('Room_81_')) {
+          setSelectedRoomCode(targetMesh.name.replace('Room_81_', ''))
+        }
+      }
+    }
+
+    const onPointerDown = (event: PointerEvent) => {
+      if (isFirstPerson) {
+        if (event.pointerType === 'touch') {
+          touchLookId = event.pointerId
+          touchLookX = event.clientX
+          touchLookY = event.clientY
+        } else if (document.pointerLockElement !== renderer.domElement) {
+          renderer.domElement.requestPointerLock?.()
+        }
+      }
+      pointerDown.set(event.clientX, event.clientY)
+    }
+    const onPointerMove = (event: PointerEvent | MouseEvent) => {
+      if (!isFirstPerson) return
+      if ('pointerId' in event && event.pointerType === 'touch') {
+        if (event.pointerId !== touchLookId) return
+        const dx = event.clientX - touchLookX
+        const dy = event.clientY - touchLookY
+        touchLookX = event.clientX
+        touchLookY = event.clientY
+        const touchSens = 0.0045
+        fpYaw -= dx * touchSens
+        fpPitch = Math.max(-Math.PI / 2.2, Math.min(Math.PI / 2.2, fpPitch - dy * touchSens))
+        perspectiveCamera.rotation.y = fpYaw
+        perspectiveCamera.rotation.x = fpPitch
+        return
+      }
+      if (document.pointerLockElement !== renderer.domElement) return
+      const sensitivity = 0.0022
+      fpYaw -= event.movementX * sensitivity
+      fpPitch = Math.max(-Math.PI / 2.2, Math.min(Math.PI / 2.2, fpPitch - event.movementY * sensitivity))
+      perspectiveCamera.rotation.y = fpYaw
+      perspectiveCamera.rotation.x = fpPitch
+    }
+    const onKeyDown = (event: KeyboardEvent) => {
+      const activeTag = document.activeElement?.tagName
+      if (activeTag === 'INPUT' || activeTag === 'TEXTAREA') return
+      if (event.code === 'KeyQ' && activeRoot === indoorPivot) {
+        event.preventDefault()
+        exitIndoor()
+        return
+      }
+      if (!isFirstPerson) return
+      fpKeys.add(event.code)
+      if (event.code === 'KeyE' && fpLastInteractMesh) {
+        event.preventDefault()
+        triggerFpInteract()
+      }
+    }
+    const onKeyUp = (event: KeyboardEvent) => {
+      fpKeys.delete(event.code)
+    }
     const onPointerUp = (event: PointerEvent) => {
+      if (event.pointerId === touchLookId) touchLookId = null
+      if (isFirstPerson) return
       if (!modelReady || Math.hypot(event.clientX - pointerDown.x, event.clientY - pointerDown.y) > 5) return
       const rect = renderer.domElement.getBoundingClientRect()
       pointer.set(((event.clientX - rect.left) / rect.width) * 2 - 1, -((event.clientY - rect.top) / rect.height) * 2 + 1)
@@ -798,8 +1013,15 @@ function App() {
     }
     renderer.domElement.addEventListener('pointerdown', onPointerDown)
     renderer.domElement.addEventListener('pointerup', onPointerUp)
+    renderer.domElement.addEventListener('pointermove', onPointerMove)
+    window.addEventListener('mousemove', onPointerMove)
+    window.addEventListener('keydown', onKeyDown)
+    window.addEventListener('keyup', onKeyUp)
 
     const animate = (_time?: number, xrFrame?: XRFrame) => {
+      const now = performance.now()
+      const dt = Math.min((now - prevTime) / 1000, 0.1)
+      prevTime = now
       if (renderer.xr.isPresenting && xrFrame) {
         const session = renderer.xr.getSession()
         if (session && !hitTestRequested) {
@@ -825,6 +1047,25 @@ function App() {
             }
           }
         }
+        if (session && activeRoot === indoorPivot && session.inputSources) {
+          // XR Thumbstick locomotion inside Building 81
+          const xrCam = renderer.xr.getCamera()
+          xrCam.getWorldDirection(fpForward)
+          fpForward.y = 0
+          if (fpForward.lengthSq() > 0.001) fpForward.normalize()
+          fpRight.set(-fpForward.z, 0, fpForward.x)
+          for (const source of session.inputSources) {
+            const axes = source.gamepad?.axes
+            if (!axes || axes.length < 4) continue
+            const strafe = Math.abs(axes[2]) > 0.15 ? axes[2] : 0
+            const forward = Math.abs(axes[3]) > 0.15 ? -axes[3] : 0
+            if (strafe !== 0 || forward !== 0) {
+              const vrSpeed = 4.2 * dt
+              indoorPivot.position.addScaledVector(fpForward, -forward * vrSpeed)
+              indoorPivot.position.addScaledVector(fpRight, -strafe * vrSpeed)
+            }
+          }
+        }
         renderer.render(scene, activeCamera)
         return
       }
@@ -835,21 +1076,88 @@ function App() {
       if (elevatorEast2) {
         elevatorEast2.obj.position.y += (elevatorEast2.targetY - elevatorEast2.obj.position.y) * 0.12
       }
-      if (focusProgress < 1) {
-        focusProgress = Math.min(1, focusProgress + 0.055)
-        const eased = focusProgress * focusProgress * (3 - 2 * focusProgress)
-        controls.target.lerpVectors(focusStartTarget, focusTarget, eased)
-        activeCamera.position.lerpVectors(focusStartCameraPosition, focusCameraPosition, eased)
-      }
-      controls.update()
-      if (labelAnchor && spatialLabelRef.current) {
-        const point = labelAnchor.clone().project(activeCamera)
-        const isVisible = point.z >= -1 && point.z <= 1
-        spatialLabelRef.current.style.display = isVisible ? 'flex' : 'none'
-        if (isVisible) {
-          const x = (point.x * 0.5 + 0.5) * mount.clientWidth
-          const y = (-point.y * 0.5 + 0.5) * mount.clientHeight
-          spatialLabelRef.current.style.transform = `translate3d(${x}px, ${y}px, 0) translate(-50%, -120%)`
+      if (isFirstPerson && activeRoot === indoorPivot) {
+        fpForward.set(-Math.sin(fpYaw), 0, -Math.cos(fpYaw)).normalize()
+        fpRight.set(Math.cos(fpYaw), 0, -Math.sin(fpYaw)).normalize()
+        fpMove.set(0, 0, 0)
+        if (fpKeys.has('KeyW') || fpKeys.has('ArrowUp')) fpMove.add(fpForward)
+        if (fpKeys.has('KeyS') || fpKeys.has('ArrowDown')) fpMove.sub(fpForward)
+        if (fpKeys.has('KeyD') || fpKeys.has('ArrowRight')) fpMove.add(fpRight)
+        if (fpKeys.has('KeyA') || fpKeys.has('ArrowLeft')) fpMove.sub(fpRight)
+        if (Math.abs(fpJoystick.y) > 0.08) fpMove.addScaledVector(fpForward, -fpJoystick.y)
+        if (Math.abs(fpJoystick.x) > 0.08) fpMove.addScaledVector(fpRight, fpJoystick.x)
+
+        if (fpMove.lengthSq() > 0) {
+          fpMove.normalize()
+          const step = 5.5 * indoorScale * dt
+          const minWallDist = 0.45 * indoorScale
+          const isCollider = (obj: THREE.Object3D) =>
+            obj instanceof THREE.Mesh &&
+            (obj.name.endsWith('_Walls') || obj.name.endsWith('_Furniture') || obj.name.endsWith('_Ext_Facade'))
+
+          const canMoveAxis = (dx: number, dz: number) => {
+            fpRayOrigin.set(perspectiveCamera.position.x, perspectiveCamera.position.y - 0.55 * indoorScale, perspectiveCamera.position.z)
+            fpRayDir.set(dx, 0, dz).normalize()
+            raycaster.set(fpRayOrigin, fpRayDir)
+            const hits = raycaster.intersectObject(indoorPivot, true)
+            const hit = hits.find((h) => {
+              if (!isCollider(h.object)) return false
+              let cur: THREE.Object3D | null = h.object
+              while (cur) {
+                if (!cur.visible) return false
+                cur = cur.parent
+              }
+              return true
+            })
+            return !hit || hit.distance > minWallDist
+          }
+
+          if (Math.abs(fpMove.x) > 0.001 && canMoveAxis(fpMove.x, 0)) {
+            perspectiveCamera.position.x += fpMove.x * step
+          }
+          if (Math.abs(fpMove.z) > 0.001 && canMoveAxis(0, fpMove.z)) {
+            perspectiveCamera.position.z += fpMove.z * step
+          }
+        }
+
+        // Center-screen raycast for [E] interact prompt
+        raycaster.setFromCamera(new THREE.Vector2(0, 0), perspectiveCamera)
+        const hits = raycaster.intersectObject(indoorPivot, true)
+        const maxInteract = 6.5 * indoorScale
+        const targetHit = hits.find((h) => {
+          if (h.distance > maxInteract || !(h.object instanceof THREE.Mesh)) return false
+          let cur: THREE.Object3D | null = h.object
+          while (cur) {
+            if (!cur.visible) return false
+            cur = cur.parent
+          }
+          return Boolean(findPartInfo(h.object))
+        })
+        if (targetHit && targetHit.object instanceof THREE.Mesh) {
+          fpLastInteractMesh = targetHit.object
+          const info = findPartInfo(targetHit.object)
+          setFpInteractLabel(info ? info[language] : null)
+        } else {
+          fpLastInteractMesh = null
+          setFpInteractLabel(null)
+        }
+      } else {
+        if (focusProgress < 1) {
+          focusProgress = Math.min(1, focusProgress + 0.055)
+          const eased = focusProgress * focusProgress * (3 - 2 * focusProgress)
+          controls.target.lerpVectors(focusStartTarget, focusTarget, eased)
+          activeCamera.position.lerpVectors(focusStartCameraPosition, focusCameraPosition, eased)
+        }
+        controls.update()
+        if (labelAnchor && spatialLabelRef.current) {
+          const point = labelAnchor.clone().project(activeCamera)
+          const isVisible = point.z >= -1 && point.z <= 1
+          spatialLabelRef.current.style.display = isVisible ? 'flex' : 'none'
+          if (isVisible) {
+            const x = (point.x * 0.5 + 0.5) * mount.clientWidth
+            const y = (-point.y * 0.5 + 0.5) * mount.clientHeight
+            spatialLabelRef.current.style.transform = `translate3d(${x}px, ${y}px, 0) translate(-50%, -120%)`
+          }
         }
       }
       renderer.render(scene, activeCamera)
@@ -895,18 +1203,28 @@ function App() {
       hitTestSource = null
       arPlaced = false
 
+      const xrTarget = activeRoot
       if (mode === 'ar') {
         scene.background = null
         scene.fog = null
         ground.visible = false
-        pivot.scale.setScalar(0.08)
-        pivot.position.set(0, 0, -1.6)
+        xrTarget.scale.setScalar(0.08)
+        xrTarget.position.set(0, 0, -1.6)
+      } else if (xrTarget === indoorPivot) {
+        // 1:1 human-scale VR inside Building 81
+        scene.background = new THREE.Color('#dfe6ec')
+        scene.fog = new THREE.Fog('#dfe6ec', 45, 160)
+        ground.visible = false
+        const vrScale = 1 / Math.max(indoorScale, 0.05)
+        xrTarget.scale.setScalar(vrScale)
+        const fl = currentFloorSelection === 'all' ? 1 : currentFloorSelection
+        xrTarget.position.set(0, -((fl - 1) * 4.0 + 0.22) * vrScale, 0)
       } else {
         scene.background = defaultBg
         scene.fog = defaultFog
         ground.visible = true
-        pivot.scale.setScalar(0.15)
-        pivot.position.set(0, 0.85, -2.4)
+        xrTarget.scale.setScalar(0.15)
+        xrTarget.position.set(0, 0.85, -2.4)
       }
 
       session.addEventListener('end', () => {
@@ -915,11 +1233,15 @@ function App() {
         hitTestRequested = false
         arPlaced = false
         reticle.visible = false
-        scene.background = defaultBg
-        scene.fog = defaultFog
+        scene.background = isFirstPerson ? new THREE.Color('#dfe6ec') : defaultBg
+        scene.fog = isFirstPerson
+          ? new THREE.Fog('#dfe6ec', 45, 160)
+          : activeRoot === indoorPivot
+            ? new THREE.Fog('#faf6f2', 75, 220)
+            : defaultFog
         ground.visible = true
-        pivot.scale.setScalar(1)
-        pivot.position.set(0, 0, 0)
+        xrTarget.scale.setScalar(1)
+        xrTarget.position.set(0, 0, 0)
         setXrMode('none')
       })
 
@@ -938,6 +1260,13 @@ function App() {
       resizeObserver.disconnect()
       renderer.domElement.removeEventListener('pointerdown', onPointerDown)
       renderer.domElement.removeEventListener('pointerup', onPointerUp)
+      renderer.domElement.removeEventListener('pointermove', onPointerMove)
+      window.removeEventListener('mousemove', onPointerMove)
+      window.removeEventListener('keydown', onKeyDown)
+      window.removeEventListener('keyup', onKeyUp)
+      if (document.pointerLockElement === renderer.domElement) {
+        document.exitPointerLock()
+      }
       controls.dispose()
       dracoLoader.dispose()
       environmentTarget.dispose()
@@ -1009,6 +1338,14 @@ function App() {
             <div className="indoor-controls">
               <button type="button" className="indoor-back-btn" onClick={() => mapApiRef.current?.exitIndoor()}>
                 <span aria-hidden="true">←</span> {t.backCampus}
+              </button>
+              <button
+                type="button"
+                className={`indoor-toggle-btn ${firstPersonMode ? 'active' : ''}`}
+                onClick={() => mapApiRef.current?.toggleFirstPerson()}
+              >
+                <span>{firstPersonMode ? t.exitFirstPersonBtn : t.firstPersonBtn}</span>
+                <span aria-hidden="true">{firstPersonMode ? '✕' : '🚶'}</span>
               </button>
               <div>
                 <span className="indoor-group-label">{t.floorLabel}</span>
@@ -1163,6 +1500,78 @@ function App() {
             <div className="spatial-label" ref={spatialLabelRef}>
               <span className="spatial-label-dot" /><span><strong>{selectedPart ? selectedName : t.siteModel}</strong><small>{selectedPart ? (language === 'th' ? selectedPart.subTh : selectedPart.subEn) : t.campusMap}</small></span>
             </div>
+            {firstPersonMode && (
+              <>
+                <div className="fp-crosshair" aria-hidden="true" />
+                {fpInteractLabel && (
+                  <div className="fp-prompt" role="status">
+                    <kbd>E</kbd> {fpInteractLabel}
+                  </div>
+                )}
+                <div className="fp-hud">
+                  <span><kbd>WASD</kbd> {t.fpWalk}</span>
+                  <span><kbd>E</kbd> {t.fpInteract}</span>
+                  <span><kbd>Q</kbd> {t.fpExit}</span>
+                  <span>{t.fpClickLook}</span>
+                </div>
+                <div
+                  className="fp-joystick"
+                  aria-label="Movement joystick"
+                  onPointerDown={(e) => {
+                    e.stopPropagation()
+                    e.currentTarget.setPointerCapture(e.pointerId)
+                    const rect = e.currentTarget.getBoundingClientRect()
+                    const maxR = rect.width * 0.34
+                    const dx = Math.max(-maxR, Math.min(maxR, e.clientX - (rect.left + rect.width * 0.5)))
+                    const dy = Math.max(-maxR, Math.min(maxR, e.clientY - (rect.top + rect.height * 0.5)))
+                    setJoyKnob({ x: dx, y: dy })
+                    mapApiRef.current?.setJoystick(dx / maxR, dy / maxR)
+                  }}
+                  onPointerMove={(e) => {
+                    if (!e.currentTarget.hasPointerCapture(e.pointerId)) return
+                    e.stopPropagation()
+                    const rect = e.currentTarget.getBoundingClientRect()
+                    const maxR = rect.width * 0.34
+                    const dx = Math.max(-maxR, Math.min(maxR, e.clientX - (rect.left + rect.width * 0.5)))
+                    const dy = Math.max(-maxR, Math.min(maxR, e.clientY - (rect.top + rect.height * 0.5)))
+                    setJoyKnob({ x: dx, y: dy })
+                    mapApiRef.current?.setJoystick(dx / maxR, dy / maxR)
+                  }}
+                  onPointerUp={(e) => {
+                    e.stopPropagation()
+                    setJoyKnob({ x: 0, y: 0 })
+                    mapApiRef.current?.setJoystick(0, 0)
+                  }}
+                  onPointerCancel={() => {
+                    setJoyKnob({ x: 0, y: 0 })
+                    mapApiRef.current?.setJoystick(0, 0)
+                  }}
+                >
+                  <div
+                    className="fp-joystick-knob"
+                    style={{ transform: `translate(${joyKnob.x}px, ${joyKnob.y}px)` }}
+                  />
+                </div>
+                <div className="fp-touch-actions">
+                  {fpInteractLabel && (
+                    <button
+                      type="button"
+                      className="fp-touch-btn primary"
+                      onClick={() => mapApiRef.current?.interactFirstPerson()}
+                    >
+                      E · {t.fpInteract}
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="fp-touch-btn"
+                    onClick={() => mapApiRef.current?.exitIndoor()}
+                  >
+                    Q · {t.fpExit}
+                  </button>
+                </div>
+              </>
+            )}
             <div className="map-controls" aria-label="Map controls">
             <button type="button" aria-label={language === 'th' ? 'ซูมเข้า' : 'Zoom in'} onClick={() => mapApiRef.current?.zoom(true)}>+</button>
               <span />

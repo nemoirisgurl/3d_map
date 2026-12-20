@@ -1,18 +1,28 @@
 import { useEffect, useRef, useState } from 'react'
 import * as THREE from 'three'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
+import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js'
 import campusModelUrl from './assets/campus_3d_prototype.glb?url'
+import building81IndoorUrl from './assets/indoors/building_81_indoor.glb?url'
 import kmutnbLogoUrl from './assets/kmutnb_logo.svg'
 import './App.css'
 
 type Projection = 'perspective' | 'isometric'
+type FloorSelection = 'all' | 1 | 2 | 3 | 4 | 5 | 6
+type RoomEntry = { code: string; label: string; floor: number }
 type MapApi = {
   controls: OrbitControls
   zoom: (inward: boolean) => void
   reset: () => void
   setProjection: (projection: Projection) => void
+  enterIndoor81: () => void
+  exitIndoor: () => void
+  setIndoorFloor: (floor: FloorSelection) => void
+  setExteriorVisible: (visible: boolean) => void
+  moveElevatorToFloor: (floor: 1 | 2 | 3 | 4 | 5 | 6) => void
+  focusRoom: (query: string) => boolean
 }
 
 const buildingNames: Record<string, { th: string; en: string }> = {
@@ -75,6 +85,12 @@ const uiText = {
     loading: 'กำลังโหลดแผนที่', wait: 'โปรดรอสักครู่', loadError: 'โหลดแผนที่ไม่สำเร็จ', checkAsset: 'ตรวจสอบว่าไฟล์ GLB พร้อมใช้งาน',
     siteModel: 'โมเดลพื้นที่มหาวิทยาลัย', selected: 'อาคารที่เลือก', selectedArea: 'พื้นที่ส่วนกลาง', clickPart: 'คลิกอาคารบนแผนที่เพื่อดูชื่อ',
     model: 'โมเดล', campus: 'มหาวิทยาลัย', built: 'แผนที่สำหรับสำรวจ',
+    enterIndoor81: 'ดูแผนที่ภายในอาคาร 81', backCampus: 'กลับแผนที่มหาวิทยาลัย',
+    indoorTitle: 'อาคาร 81 · ภายใน', floorLabel: 'เลือกชั้น', allFloors: 'ทั้งหมด',
+    exteriorShell: 'เปลือกผนังอาคาร', shown: 'แสดง', hidden: 'ซ่อน',
+    elevatorLabel: 'ลิฟต์ฝั่งตะวันออก (2 ตัว)', floorPrefix: 'ชั้น',
+    roomSearchLabel: 'ค้นหา / กดเลือกหมายเลขห้อง', roomPlaceholder: 'พิมพ์เลขห้อง เช่น 601, 504', go: 'ไปที่ห้อง',
+    roomNotFound: 'ไม่พบห้องหมายเลขนี้', readyStatus: 'พร้อมใช้งาน',
   },
   en: {
     campusView: 'CAMPUS SPATIAL VIEW', reset: 'Reset view', campusMap: 'CAMPUS MAP',
@@ -85,6 +101,12 @@ const uiText = {
     loading: 'Preparing campus model', wait: 'This may take a moment', loadError: 'Could not load the map', checkAsset: 'Check that the GLB asset is available.',
     siteModel: '3D SITE MODEL', selected: 'SELECTED BUILDING', selectedArea: 'Campus area', clickPart: 'CLICK A BUILDING TO SEE ITS NAME',
     model: 'MODEL', campus: 'CAMPUS', built: 'BUILT FOR EXPLORATION',
+    enterIndoor81: 'Explore Building 81 Indoor', backCampus: 'Back to Campus Map',
+    indoorTitle: 'BUILDING 81 · INDOOR', floorLabel: 'SELECT FLOOR', allFloors: 'All',
+    exteriorShell: 'Exterior Facade', shown: 'Shown', hidden: 'Hidden',
+    elevatorLabel: 'EAST ELEVATORS (2 CARS)', floorPrefix: 'F',
+    roomSearchLabel: 'SEARCH / SELECT ROOM', roomPlaceholder: 'Room no. e.g. 601, 504', go: 'Go',
+    roomNotFound: 'Room not found', readyStatus: 'Active',
   },
 }
 
@@ -115,6 +137,41 @@ const landmarkNames: Array<{ prefix: string; th: string; en: string; subTh: stri
 function findPartInfo(object: THREE.Object3D): SelectedPart | null {
   let current: THREE.Object3D | null = object
   while (current) {
+    if (current.name === 'Elevator_East_1' || current.name === 'Elevator_East_2') {
+      const num = current.name.endsWith('1') ? '1' : '2'
+      return {
+        id: null,
+        th: `ลิฟต์ฝั่งตะวันออก ${num}`,
+        en: `East Elevator ${num}`,
+        subTh: 'อาคาร 81 · ระบบลิฟต์โดยสาร',
+        subEn: 'BUILDING 81 · ELEVATOR',
+      }
+    }
+    const roomMatch = current.name.match(/^Room_81_(.+)$/)
+    if (roomMatch) {
+      const roomCode = roomMatch[1]
+      if (roomCode === '100_Hall') {
+        return { id: null, th: 'โถงชั้น 1 อาคาร 81', en: 'Building 81 Ground Hall', subTh: 'อาคาร 81 · ชั้น 1', subEn: 'BUILDING 81 · FLOOR 1' }
+      }
+      if (roomCode === 'Void_5F') {
+        return { id: null, th: 'พื้นที่เปิดโล่งชั้น 5', en: '5F Open Area', subTh: 'อาคาร 81 · ชั้น 5', subEn: 'BUILDING 81 · FLOOR 5' }
+      }
+      return {
+        id: null,
+        th: `ห้อง ${roomCode}`,
+        en: `Room ${roomCode}`,
+        subTh: `อาคาร 81 · ชั้น ${roomCode[0]}`,
+        subEn: `BUILDING 81 · FLOOR ${roomCode[0]}`,
+      }
+    }
+    if (/^F0\d_Core_Stairs$/.test(current.name)) {
+      const fl = current.name[2]
+      return { id: null, th: `บันไดชั้น ${fl}`, en: `Staircase (Floor ${fl})`, subTh: 'อาคาร 81 · ทางเดินเชื่อมชั้น', subEn: 'BUILDING 81 · STAIRS' }
+    }
+    if (/^F0\d_Core_Restroom$/.test(current.name)) {
+      const fl = current.name[2]
+      return { id: null, th: `ห้องน้ำชั้น ${fl}`, en: `Restroom (Floor ${fl})`, subTh: 'อาคาร 81 · สิ่งอำนวยความสะดวก', subEn: 'BUILDING 81 · RESTROOM' }
+    }
     const match = current.name.match(/^(?:Bldg|Pin)_(\d+)(?:_|$)/)
     if (match) {
       const id = match[1]
@@ -147,6 +204,14 @@ function App() {
   const [xrSupport, setXrSupport] = useState<{ ar: boolean; vr: boolean }>({ ar: false, vr: false })
   const [xrMode, setXrMode] = useState<'none' | 'ar' | 'vr'>('none')
   const [xrNotice, setXrNotice] = useState<string | null>(null)
+  const [indoorBuildingId, setIndoorBuildingId] = useState<string | null>(null)
+  const [indoorFloor, setIndoorFloor] = useState<FloorSelection>('all')
+  const [showExterior, setShowExterior] = useState<boolean>(false)
+  const [elevatorFloor, setElevatorFloor] = useState<1 | 2 | 3 | 4 | 5 | 6>(1)
+  const [indoorRooms, setIndoorRooms] = useState<RoomEntry[]>([])
+  const [roomQuery, setRoomQuery] = useState<string>('')
+  const [selectedRoomCode, setSelectedRoomCode] = useState<string | null>(null)
+  const [roomSearchError, setRoomSearchError] = useState<string | null>(null)
   const xrSessionRef = useRef<XRSession | null>(null)
   const t = uiText[language]
   const selectedName = selectedPart ? selectedPart[language] : t.selectedArea
@@ -219,6 +284,26 @@ function App() {
     const pivot = new THREE.Group()
     pivot.name = 'Campus model pivot'
     scene.add(pivot)
+
+    const indoorPivot = new THREE.Group()
+    indoorPivot.name = 'Indoor model pivot'
+    indoorPivot.visible = false
+    scene.add(indoorPivot)
+
+    let activeRoot: THREE.Group = pivot
+    let indoorLoaded = false
+    let indoorLoading = false
+    const indoorFloors: Record<number, THREE.Object3D> = {}
+    let exteriorShellObj: THREE.Object3D | null = null
+    let elevatorEast1: { obj: THREE.Object3D; baseY: number; targetY: number } | null = null
+    let elevatorEast2: { obj: THREE.Object3D; baseY: number; targetY: number } | null = null
+    const roomMeshes: Array<{ code: string; floor: number; mesh: THREE.Mesh }> = []
+    let campusOverviewTarget = new THREE.Vector3()
+    let campusOverviewCamPos = new THREE.Vector3()
+    let campusGroundY = -0.08
+    let indoorOverviewTarget = new THREE.Vector3()
+    let indoorOverviewCamPos = new THREE.Vector3()
+    let indoorGroundY = -0.08
 
     // WebXR AR/VR controllers & reticle
     const reticle = new THREE.Mesh(
@@ -314,6 +399,21 @@ function App() {
       if (label) label.style.display = 'block'
     }
 
+    const highlightMesh = (mesh: THREE.Mesh) => {
+      clearHighlight()
+      highlighted = mesh
+      const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material]
+      oldEmissives = materials.map((material) => material instanceof THREE.MeshStandardMaterial
+        ? { color: material.emissive.clone(), intensity: material.emissiveIntensity }
+        : { color: new THREE.Color(), intensity: 0 })
+      materials.forEach((material) => {
+        if (material instanceof THREE.MeshStandardMaterial) {
+          material.emissive.set('#f26522')
+          material.emissiveIntensity = 0.45
+        }
+      })
+    }
+
     const setProjectionMode = (nextProjection: Projection) => {
       if (projectionMode === nextProjection) return
       const oldCamera = activeCamera
@@ -350,6 +450,150 @@ function App() {
       if (mapApiRef.current) mapApiRef.current.controls = controls
     }
 
+    const applyIndoorFloor = (floor: FloorSelection) => {
+      Object.entries(indoorFloors).forEach(([numStr, obj]) => {
+        const num = Number(numStr)
+        obj.visible = floor === 'all' || num === floor
+      })
+    }
+
+    const applyExteriorVisible = (visible: boolean) => {
+      if (exteriorShellObj) {
+        exteriorShellObj.traverse((child) => {
+          if (child.name === 'Elevator_East_1' || child.name === 'Elevator_East_2' || child.name === 'Ext_Elevator_Rails') {
+            child.visible = true
+          } else if (child !== exteriorShellObj) {
+            child.visible = visible
+          }
+        })
+      }
+    }
+
+    const frameActiveRoot = (targetPos: THREE.Vector3, camPos: THREE.Vector3, gY: number) => {
+      ground.position.y = gY
+      overviewTarget.copy(targetPos)
+      overviewCameraPosition.copy(camPos)
+      focusStartTarget.copy(controls.target)
+      focusStartCameraPosition.copy(activeCamera.position)
+      focusTarget.copy(targetPos)
+      focusCameraPosition.copy(camPos)
+      focusProgress = 0
+      clearHighlight()
+      setSelectedPart(null)
+      labelAnchor = null
+      if (spatialLabelRef.current) spatialLabelRef.current.style.display = 'none'
+      resize()
+    }
+
+    const dracoLoader = new DRACOLoader()
+    dracoLoader.setDecoderPath(`${import.meta.env.BASE_URL}draco/`)
+    const loader = new GLTFLoader()
+    loader.setDRACOLoader(dracoLoader)
+
+    const enterIndoor81 = () => {
+      const activateIndoor = () => {
+        pivot.visible = false
+        indoorPivot.visible = true
+        activeRoot = indoorPivot
+        setIndoorBuildingId('81')
+        setIndoorFloor('all')
+        setShowExterior(false)
+        applyIndoorFloor('all')
+        applyExteriorVisible(false)
+        frameActiveRoot(indoorOverviewTarget, indoorOverviewCamPos, indoorGroundY)
+      }
+
+      if (indoorLoaded) {
+        activateIndoor()
+        return
+      }
+      if (indoorLoading) return
+      indoorLoading = true
+      setLoadState('loading')
+
+      loader.load(
+        building81IndoorUrl,
+        (gltf) => {
+          if (disposed) return
+          const model = gltf.scene
+          model.traverse((child) => {
+            if (child instanceof THREE.Mesh) {
+              child.castShadow = true
+              child.receiveShadow = true
+              const materials = Array.isArray(child.material) ? child.material : [child.material]
+              materials.forEach((material) => {
+                if (material instanceof THREE.MeshStandardMaterial) material.envMapIntensity = 0.8
+              })
+            }
+            const fMatch = child.name.match(/^Floor_0(\d)$/)
+            if (fMatch) indoorFloors[Number(fMatch[1])] = child
+            if (child.name === 'Exterior_Shell') exteriorShellObj = child
+            if (child.name === 'Elevator_East_1') {
+              elevatorEast1 = { obj: child, baseY: child.position.y, targetY: child.position.y }
+            }
+            if (child.name === 'Elevator_East_2') {
+              elevatorEast2 = { obj: child, baseY: child.position.y, targetY: child.position.y }
+            }
+            if (child instanceof THREE.Mesh && child.name.startsWith('Room_81_') && !child.name.includes('Void')) {
+              const code = child.name.replace('Room_81_', '')
+              const fl = code === '100_Hall' ? 1 : Number(code[0]) || 1
+              roomMeshes.push({ code, floor: fl, mesh: child })
+            }
+          })
+          setIndoorRooms(
+            roomMeshes
+              .map(({ code, floor }) => ({
+                code,
+                floor,
+                label: code === '100_Hall' ? '100 Hall' : code,
+              }))
+              .sort((a, b) => a.floor - b.floor || a.code.localeCompare(b.code)),
+          )
+
+          const calibration = new THREE.Group()
+          calibration.name = 'Indoor 81 calibration'
+          calibration.add(model)
+          const bounds = new THREE.Box3().setFromObject(calibration)
+          const center = bounds.getCenter(new THREE.Vector3())
+          const size = bounds.getSize(new THREE.Vector3())
+          const longestSide = Math.max(size.x, size.y, size.z)
+          const scale = longestSide > 0 ? 22 / longestSide : 1
+          calibration.scale.setScalar(scale)
+          calibration.position.copy(center).multiplyScalar(-scale)
+          indoorPivot.add(calibration)
+
+          const calBounds = new THREE.Box3().setFromObject(indoorPivot)
+          const calCenter = calBounds.getCenter(new THREE.Vector3())
+          const calSize = calBounds.getSize(new THREE.Vector3())
+          const span = Math.max(calSize.x, calSize.y, calSize.z)
+          indoorGroundY = calBounds.min.y - Math.max(span * 0.004, 0.015)
+          indoorOverviewTarget.copy(calCenter)
+          indoorOverviewCamPos.set(span * 0.65, span * 0.72, span * 0.95)
+          indoorLoaded = true
+          indoorLoading = false
+          setLoadState('ready')
+          activateIndoor()
+        },
+        undefined,
+        (error) => {
+          if (disposed) return
+          indoorLoading = false
+          console.error('Could not load Building 81 indoor GLB', error)
+          setLoadState('error')
+        },
+      )
+    }
+
+    const exitIndoor = () => {
+      indoorPivot.visible = false
+      pivot.visible = true
+      activeRoot = pivot
+      setIndoorBuildingId(null)
+      setSelectedRoomCode(null)
+      setRoomSearchError(null)
+      frameActiveRoot(campusOverviewTarget, campusOverviewCamPos, campusGroundY)
+    }
+
     const mapApi: MapApi = {
       controls,
       zoom: (inward) => inward ? controls.dollyIn(1.2) : controls.dollyOut(1.2),
@@ -360,7 +604,7 @@ function App() {
           focusTarget.copy(overviewTarget)
           focusCameraPosition.copy(overviewCameraPosition)
           focusProgress = 0
-          labelAnchor = overviewLabelAnchor ? overviewLabelAnchor.clone() : null
+          labelAnchor = activeRoot === pivot && overviewLabelAnchor ? overviewLabelAnchor.clone() : null
           if (spatialLabelRef.current) {
             spatialLabelRef.current.style.display = labelAnchor ? 'flex' : 'none'
           }
@@ -373,6 +617,46 @@ function App() {
         setSelectedPart(null)
       },
       setProjection: setProjectionMode,
+      enterIndoor81,
+      exitIndoor,
+      setIndoorFloor: (floor) => {
+        setIndoorFloor(floor)
+        applyIndoorFloor(floor)
+      },
+      setExteriorVisible: (visible) => {
+        setShowExterior(visible)
+        applyExteriorVisible(visible)
+      },
+      moveElevatorToFloor: (floor) => {
+        setElevatorFloor(floor)
+        // Blender floor spacing is 4.0m; Elevator_East_1 starts at Floor 1, Elevator_East_2 at Floor 4
+        if (elevatorEast1) elevatorEast1.targetY = elevatorEast1.baseY + (floor - 1) * 4.0
+        if (elevatorEast2) elevatorEast2.targetY = elevatorEast2.baseY + (floor - 4) * 4.0
+      },
+      focusRoom: (query) => {
+        const clean = query.trim().toLowerCase()
+        if (!clean || !indoorLoaded) return false
+        const found =
+          roomMeshes.find((r) => r.code.toLowerCase() === clean) ||
+          roomMeshes.find((r) => r.code.toLowerCase().startsWith(clean))
+        if (!found) {
+          setRoomSearchError(clean)
+          return false
+        }
+        setRoomSearchError(null)
+        setSelectedRoomCode(found.code)
+        const fl = found.floor as 1 | 2 | 3 | 4 | 5 | 6
+        setIndoorFloor(fl)
+        applyIndoorFloor(fl)
+        highlightMesh(found.mesh)
+        indoorPivot.updateMatrixWorld(true)
+        const box = new THREE.Box3().setFromObject(found.mesh)
+        const center = box.getCenter(new THREE.Vector3())
+        const partSize = box.getSize(new THREE.Vector3()).length()
+        setSelectedPart(findPartInfo(found.mesh))
+        focusOn(center, Math.max(partSize, 1.2))
+        return true
+      },
     }
     mapApiRef.current = mapApi
 
@@ -383,7 +667,7 @@ function App() {
       const aspect = width / height
       perspectiveCamera.aspect = aspect
       perspectiveCamera.updateProjectionMatrix()
-      const span = modelReady ? Math.max(...new THREE.Box3().setFromObject(pivot).getSize(new THREE.Vector3()).toArray()) : 22
+      const span = modelReady ? Math.max(...new THREE.Box3().setFromObject(activeRoot).getSize(new THREE.Vector3()).toArray()) : 22
       const halfH = span * (aspect < 1 ? 0.72 / Math.max(aspect, 0.52) : 0.72)
       isometricCamera.left = -halfH * aspect
       isometricCamera.right = halfH * aspect
@@ -396,7 +680,6 @@ function App() {
     resizeObserver.observe(mount)
     resize()
 
-    const loader = new GLTFLoader()
     loader.load(
       campusModelUrl,
       (gltf) => {
@@ -452,6 +735,9 @@ function App() {
         controls.maxDistance = span * 5
         controls.update()
         controls.saveState()
+        campusGroundY = ground.position.y
+        campusOverviewTarget.copy(calibratedCenter)
+        campusOverviewCamPos.copy(activeCamera.position)
         overviewTarget.copy(calibratedCenter)
         overviewCameraPosition.copy(activeCamera.position)
         focusTarget.copy(calibratedCenter)
@@ -477,32 +763,37 @@ function App() {
       const rect = renderer.domElement.getBoundingClientRect()
       pointer.set(((event.clientX - rect.left) / rect.width) * 2 - 1, -((event.clientY - rect.top) / rect.height) * 2 + 1)
       raycaster.setFromCamera(pointer, activeCamera)
-      const hit = raycaster.intersectObject(pivot, true).find((item) => item.object instanceof THREE.Mesh)
+      const isObjVisible = (obj: THREE.Object3D) => {
+        let cur: THREE.Object3D | null = obj
+        while (cur) {
+          if (!cur.visible) return false
+          cur = cur.parent
+        }
+        return true
+      }
+      const hit = raycaster.intersectObject(activeRoot, true).find((item) => item.object instanceof THREE.Mesh && isObjVisible(item.object))
       if (!hit || !(hit.object instanceof THREE.Mesh)) {
         clearHighlight()
         labelAnchor = null
         if (spatialLabelRef.current) spatialLabelRef.current.style.display = 'none'
         setSelectedPart(null)
+        setSelectedRoomCode(null)
+        setRoomSearchError(null)
         return
       }
 
-      clearHighlight()
-      highlighted = hit.object
-      const materials = Array.isArray(hit.object.material) ? hit.object.material : [hit.object.material]
-      oldEmissives = materials.map((material) => material instanceof THREE.MeshStandardMaterial
-        ? { color: material.emissive.clone(), intensity: material.emissiveIntensity }
-        : { color: new THREE.Color(), intensity: 0 })
-      materials.forEach((material) => {
-        if (material instanceof THREE.MeshStandardMaterial) {
-          material.emissive.set('#f26522')
-          material.emissiveIntensity = 0.45
-        }
-      })
+      highlightMesh(hit.object)
       const box = new THREE.Box3().setFromObject(hit.object)
       const center = hit.point ?? box.getCenter(new THREE.Vector3())
       const partSize = box.getSize(new THREE.Vector3()).length()
       const partInfo = findPartInfo(hit.object)
       setSelectedPart(partInfo)
+      setRoomSearchError(null)
+      if (hit.object.name.startsWith('Room_81_')) {
+        setSelectedRoomCode(hit.object.name.replace('Room_81_', ''))
+      } else {
+        setSelectedRoomCode(null)
+      }
       focusOn(center, Math.max(partSize, 1))
     }
     renderer.domElement.addEventListener('pointerdown', onPointerDown)
@@ -538,6 +829,12 @@ function App() {
         return
       }
 
+      if (elevatorEast1) {
+        elevatorEast1.obj.position.y += (elevatorEast1.targetY - elevatorEast1.obj.position.y) * 0.12
+      }
+      if (elevatorEast2) {
+        elevatorEast2.obj.position.y += (elevatorEast2.targetY - elevatorEast2.obj.position.y) * 0.12
+      }
       if (focusProgress < 1) {
         focusProgress = Math.min(1, focusProgress + 0.055)
         const eased = focusProgress * focusProgress * (3 - 2 * focusProgress)
@@ -642,6 +939,7 @@ function App() {
       renderer.domElement.removeEventListener('pointerdown', onPointerDown)
       renderer.domElement.removeEventListener('pointerup', onPointerUp)
       controls.dispose()
+      dracoLoader.dispose()
       environmentTarget.dispose()
       renderer.dispose()
       renderer.domElement.remove()
@@ -696,9 +994,122 @@ function App() {
             style={{ width: '100%', textAlign: 'left', cursor: 'pointer' }}
           >
             <span className="location-icon">⌖</span>
-            <div><strong>{t.overview}</strong><small>{t.interactive}</small></div>
+            <div><strong>{indoorBuildingId === '81' ? t.indoorTitle : t.overview}</strong><small>{t.interactive}</small></div>
             <span className="arrow">↗</span>
           </button>
+
+          {selectedPart?.id === '81' && indoorBuildingId !== '81' && (
+            <button type="button" className="indoor-cta" onClick={() => mapApiRef.current?.enterIndoor81()}>
+              <span>{t.enterIndoor81}</span>
+              <span aria-hidden="true">↗</span>
+            </button>
+          )}
+
+          {indoorBuildingId === '81' && (
+            <div className="indoor-controls">
+              <button type="button" className="indoor-back-btn" onClick={() => mapApiRef.current?.exitIndoor()}>
+                <span aria-hidden="true">←</span> {t.backCampus}
+              </button>
+              <div>
+                <span className="indoor-group-label">{t.floorLabel}</span>
+                <div className="floor-grid">
+                  <button
+                    type="button"
+                    className={`floor-btn ${indoorFloor === 'all' ? 'active' : ''}`}
+                    onClick={() => mapApiRef.current?.setIndoorFloor('all')}
+                  >
+                    {t.allFloors}
+                  </button>
+                  {([1, 2, 3, 4, 5, 6] as const).map((fl) => (
+                    <button
+                      key={fl}
+                      type="button"
+                      className={`floor-btn ${indoorFloor === fl ? 'active' : ''}`}
+                      onClick={() => mapApiRef.current?.setIndoorFloor(fl)}
+                    >
+                      {t.floorPrefix} {fl}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <button
+                type="button"
+                className={`indoor-toggle-btn ${showExterior ? 'active' : ''}`}
+                onClick={() => mapApiRef.current?.setExteriorVisible(!showExterior)}
+              >
+                <span>{t.exteriorShell}</span>
+                <span>{showExterior ? t.shown : t.hidden}</span>
+              </button>
+              <div>
+                <span className="indoor-group-label">{t.elevatorLabel}</span>
+                <div className="floor-grid">
+                  {([1, 2, 3, 4, 5, 6] as const).map((fl) => (
+                    <button
+                      key={fl}
+                      type="button"
+                      className={`floor-btn ${elevatorFloor === fl ? 'active' : ''}`}
+                      onClick={() => mapApiRef.current?.moveElevatorToFloor(fl)}
+                    >
+                      {t.floorPrefix} {fl}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <div>
+                <span className="indoor-group-label">{t.roomSearchLabel}</span>
+                <form
+                  className="room-search-row"
+                  onSubmit={(e) => {
+                    e.preventDefault()
+                    mapApiRef.current?.focusRoom(roomQuery)
+                  }}
+                >
+                  <input
+                    type="text"
+                    className="room-search-input"
+                    value={roomQuery}
+                    onChange={(e) => setRoomQuery(e.target.value)}
+                    placeholder={t.roomPlaceholder}
+                    aria-label={t.roomSearchLabel}
+                  />
+                  <button type="submit" className="room-search-btn">{t.go}</button>
+                </form>
+                <div className="room-chips">
+                  {indoorRooms
+                    .filter((r) => indoorFloor === 'all' || r.floor === indoorFloor)
+                    .map((r) => (
+                      <button
+                        key={r.code}
+                        type="button"
+                        className={`room-chip ${selectedRoomCode === r.code ? 'active' : ''}`}
+                        onClick={() => {
+                          setRoomQuery(r.code)
+                          mapApiRef.current?.focusRoom(r.code)
+                        }}
+                      >
+                        {r.label}
+                      </button>
+                    ))}
+                </div>
+                {roomSearchError && (
+                  <div className="room-status-box error" role="status">
+                    <span>{t.roomNotFound}: <strong>{roomSearchError}</strong></span>
+                  </div>
+                )}
+                {!roomSearchError && selectedRoomCode && selectedPart && (
+                  <div className="room-status-box" role="status">
+                    <div>
+                      <strong>{selectedPart[language]}</strong>
+                      <div style={{ fontSize: 9, color: '#8c7b70' }}>
+                        {language === 'th' ? selectedPart.subTh : selectedPart.subEn}
+                      </div>
+                    </div>
+                    <span className="room-status-badge">{t.readyStatus}</span>
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
 
           <div className="section-rule places-rule" />
           <div className="location-heading"><span>{t.mapKey}</span><span className="key-count">03</span></div>
@@ -711,7 +1122,12 @@ function App() {
         </aside>
 
         <div className="map-stage">
-          <div className="stage-topline"><span><i /> {t.modelView}</span><div className="stage-switches">
+          <div className="stage-topline"><span><i /> {indoorBuildingId === '81' ? t.indoorTitle : t.modelView}</span><div className="stage-switches">
+            {selectedPart?.id === '81' && indoorBuildingId !== '81' && (
+              <button type="button" className="stage-indoor-pill" onClick={() => mapApiRef.current?.enterIndoor81()}>
+                {t.enterIndoor81} ↗
+              </button>
+            )}
             <div className="xr-switch" aria-label="WebXR AR/VR">
               <button
                 type="button"

@@ -106,6 +106,35 @@
 .stage-footer { height: 28px; margin: 8px 4px 0; font-size: 7px; color: #96877c; }
 .stage-footer b { color: var(--orange); padding: 0 3px; }
 
+/* Indoor Map Controls */
+.indoor-cta { margin-top: 12px; width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 11px 13px; border: 1px solid #f4b28f; border-radius: 5px; background: var(--orange); color: #ffffff; font: 700 11px 'DM Sans', 'Noto Sans Thai', sans-serif; cursor: pointer; box-shadow: 0 4px 14px rgba(242, 101, 34, .24); transition: background .2s, transform .15s; }
+.indoor-cta:hover { background: var(--orange-deep); transform: translateY(-1px); }
+.indoor-controls { margin-top: 14px; display: grid; gap: 12px; }
+.indoor-back-btn { width: 100%; display: flex; align-items: center; gap: 8px; padding: 9px 12px; border: 1px solid #eadad0; border-radius: 5px; background: #fffaf6; color: #3c2e26; font: 700 11px 'DM Sans', 'Noto Sans Thai', sans-serif; cursor: pointer; transition: background .2s, border-color .2s; }
+.indoor-back-btn:hover { background: var(--orange-soft); border-color: #f4b28f; color: var(--orange-deep); }
+.indoor-group-label { font-size: 9px; font-weight: 750; letter-spacing: .12em; color: var(--muted); margin-bottom: 6px; display: block; }
+.floor-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 5px; }
+.floor-btn { border: 1px solid #eadad0; border-radius: 4px; background: #ffffff; color: #5b4b41; padding: 7px 4px; font: 700 10px 'DM Sans', 'Noto Sans Thai', sans-serif; cursor: pointer; transition: all .15s; }
+.floor-btn:hover { border-color: #f4b28f; background: var(--orange-soft); color: var(--orange-deep); }
+.floor-btn.active { background: var(--orange); border-color: var(--orange); color: #ffffff; box-shadow: 0 2px 6px rgba(242, 101, 34, .25); }
+.indoor-toggle-btn { width: 100%; display: flex; align-items: center; justify-content: space-between; padding: 8px 11px; border: 1px solid #eadad0; border-radius: 4px; background: #ffffff; color: #3c2e26; font: 700 10px 'DM Sans', 'Noto Sans Thai', sans-serif; cursor: pointer; }
+.indoor-toggle-btn.active { border-color: #f4b28f; background: var(--orange-soft); color: var(--orange-deep); }
+.stage-indoor-pill { border: 1px solid #f4b28f; border-radius: 4px; background: var(--orange); color: #ffffff; padding: 5px 10px; font: 700 9px 'DM Sans', 'Noto Sans Thai', sans-serif; cursor: pointer; box-shadow: 0 2px 8px rgba(242, 101, 34, .24); }
+.stage-indoor-pill:hover { background: var(--orange-deep); }
+
+.room-search-row { display: flex; gap: 6px; }
+.room-search-input { flex: 1; min-width: 0; border: 1px solid #eadad0; border-radius: 4px; padding: 7px 10px; font: 600 11px 'DM Sans', 'Noto Sans Thai', sans-serif; color: var(--ink); background: #ffffff; outline: none; }
+.room-search-input:focus { border-color: var(--orange); box-shadow: 0 0 0 2px #fde9dc; }
+.room-search-btn { border: 1px solid var(--orange); border-radius: 4px; background: var(--orange); color: #ffffff; padding: 7px 11px; font: 700 10px 'DM Sans', 'Noto Sans Thai', sans-serif; cursor: pointer; white-space: nowrap; }
+.room-search-btn:hover { background: var(--orange-deep); }
+.room-chips { display: flex; flex-wrap: wrap; gap: 4px; max-height: 98px; overflow-y: auto; padding-right: 2px; margin-top: 6px; }
+.room-chip { border: 1px solid #eadad0; border-radius: 4px; background: #ffffff; color: #5b4b41; padding: 4px 7px; font: 700 10px 'DM Sans', 'Noto Sans Thai', sans-serif; cursor: pointer; transition: all .15s; }
+.room-chip:hover { border-color: #f4b28f; background: var(--orange-soft); color: var(--orange-deep); }
+.room-chip.active { background: var(--orange); border-color: var(--orange); color: #ffffff; }
+.room-status-box { margin-top: 6px; padding: 8px 10px; border-radius: 5px; border: 1px solid #f2e1d4; background: #fffaf6; font-size: 10px; color: #3c2e26; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.room-status-box.error { border-color: #f3b5b5; background: #fff4f4; color: #9c2b2b; }
+.room-status-badge { padding: 2px 6px; border-radius: 999px; background: #eaf5ee; color: #2b6e47; font-size: 9px; font-weight: 700; white-space: nowrap; }
+
 @media (max-width: 1024px) {
   .topbar { height: 64px; padding: 0 20px; grid-template-columns: 1fr auto; }
   .topbar-center { display: none; }

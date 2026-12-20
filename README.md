@@ -1,32 +1,104 @@
-# React + TypeScript + Vite
+# KMUTNB 3D Campus Map | แผนที่ 3 มิติ มจพ.
 
-This template provides a minimal setup to get React working in Vite with HMR and some Oxlint rules.
+เว็บแอปพลิเคชันแผนที่ 3 มิติแบบโต้ตอบสำหรับมหาวิทยาลัยเทคโนโลยีพระจอมเกล้าพระนครเหนือ (มจพ.) พัฒนาด้วย **React**, **TypeScript**, **Vite** และ **Three.js** พร้อมรองรับ **WebXR (AR/VR)**
 
-Currently, two official plugins are available:
+🌐 **Live Demo:** https://nemoirisgurl.github.io/3d_map/
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
+## ฟีเจอร์ปัจจุบัน
 
-## React Compiler
+- **โมเดลแผนที่มหาวิทยาลัย 3 มิติ** (`src/assets/campus_3d_prototype.glb`) สามารถหมุน ซูม และกลับสู่มุมมองเริ่มต้นได้
+- **สลับมุมมองกล้อง (Projection Switch):** เลือกได้ระหว่าง `Isometric` และ `Perspective`
+- **เลือกอาคารและจุดสำคัญ (Interactive Selection):** คลิกที่อาคาร (`Bldg_*` / `Pin_*`) หรือจุดสำคัญ เช่น สะพาน ลานพระบรมรูป ร.4 ลานเฉลิมพระเกียรติ คลองบางเขนใหม่ สนามกีฬา ถนน ทางเดิน และลานจอดรถ เพื่อไฮไลต์และแสดงป้ายชื่อแบบ 3 มิติ
+- **รองรับ 2 ภาษา:** สลับภาษาไทย (`ไทย`) และอังกฤษ (`EN`) ได้ทันที
+- **รองรับ WebXR:** ปุ่มเข้าโหมด `AR` (รองรับ hit-test เพื่อวางโมเดลบนพื้นผิวจริง) และ `VR` (รองรับ controller ray selection) บนอุปกรณ์ที่รองรับ
 
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
+## เทคโนโลยีที่ใช้
 
-## Expanding the Oxlint configuration
+- **React 19** & **TypeScript**
+- **Vite 8** (ตั้งค่า `base: '/3d_map/'` สำหรับ GitHub Pages)
+- **Three.js** (`GLTFLoader`, `OrbitControls`, `RoomEnvironment`, WebXR)
+- **Oxlint** สำหรับตรวจสอบคุณภาพโค้ด
 
-If you are developing a production application, we recommend enabling type-aware lint rules by installing `tsrs` and editing `.oxlintrc.json`:
+## โครงสร้างโปรเจกต์
 
-```json
-{
-  "$schema": "./node_modules/oxlint/configuration_schema.json",
-  "plugins": ["react", "typescript", "oxc"],
-  "options": {
-    "typeAware": true
-  },
-  "rules": {
-    "react/rules-of-hooks": "error",
-    "react/only-export-components": ["warn", { "allowConstantExport": true }]
-  }
-}
+```text
+3d_map/
+├── .github/workflows/deploy.yml   # GitHub Actions สำหรับ build & deploy ขึ้น GitHub Pages
+├── public/                        # ไฟล์ static (favicon, icons)
+├── src/
+│   ├── assets/
+│   │   ├── campus_3d_prototype.blend   # ไฟล์ต้นฉบับ Blender
+│   │   ├── campus_3d_prototype.glb     # โมเดล 3D ที่ใช้งานบนเว็บ
+│   │   └── kmutnb_logo.svg             # โลโก้มหาวิทยาลัย
+│   ├── App.tsx                    # คอมโพเนนต์หลักและระบบแสดงผล Three.js / WebXR
+│   ├── App.css                    # สไตล์หน้าแอป
+│   ├── index.css                  # สไตล์พื้นฐาน
+│   └── main.tsx                   # จุดเริ่มต้นของแอป
+├── index.html
+├── package.json
+└── vite.config.ts
 ```
 
-See the [Oxlint rules documentation](https://oxc.rs/docs/guide/usage/linter/rules) for the full list of rules and categories.
+## การเริ่มต้นใช้งาน (Local Development)
+
+```bash
+# ติดตั้ง dependencies
+npm install
+
+# รันเซิร์ฟเวอร์สำหรับพัฒนา
+npm run dev
+
+# ตรวจสอบโค้ดด้วย Oxlint
+npm run lint
+
+# Build สำหรับ production (ผลลัพธ์อยู่ใน dist/)
+npm run build
+
+# ทดสอบรันไฟล์ที่ build แล้ว
+npm run preview
+```
+
+## การ Deploy บน GitHub Pages
+
+โปรเจกต์นี้ตั้งค่า GitHub Actions ไว้ใน `.github/workflows/deploy.yml` เรียบร้อยแล้ว:
+
+1. Push โค้ดไปยัง branch `main`
+2. ไปที่ **Settings → Pages → Build and deployment → Source** เลือก **GitHub Actions**
+3. ระบบจะรัน `npm ci` → `npm run build` และ deploy โฟลเดอร์ `dist/` ให้อัตโนมัติ
+
+---
+
+## แผนการพัฒนาแผนที่ภายในอาคาร (Indoor Maps Roadmap)
+
+แผนสำหรับการต่อยอดจากแผนที่ภาพรวมมหาวิทยาลัย (Campus View) ไปสู่แผนที่ภายในแต่ละอาคาร (Indoor View)
+
+### Phase 1: มาตรฐานข้อมูลและโมเดล 3 มิติ
+- [ ] กำหนดโครงสร้างข้อมูลอาคารและชั้น เช่น `buildingId`, `floorNumber`, `rooms[]` (ชื่อห้อง ไทย/อังกฤษ, ประเภทห้อง, จุดเชื่อมต่อบันได/ลิฟต์)
+- [ ] กำหนดมาตรฐานการตั้งชื่อ mesh ใน Blender สำหรับไฟล์แผนที่ภายในอาคาร เช่น `Room_<id>`, `Stair_<id>`, `Elevator_<id>`, `Restroom_<id>`
+- [ ] จัดเก็บโมเดลภายในแยกตามอาคาร (lazy load) เพื่อไม่ให้ขนาดไฟล์เริ่มต้นใหญ่เกินไป เช่น `src/assets/indoors/<buildingId>.glb`
+
+### Phase 2: ระบบสลับมุมมอง Campus ↔ Indoor
+- [ ] เพิ่มปุ่ม **"ดูแผนที่ภายใน"** ในป้ายข้อมูลหรือแผงด้านข้างเมื่อคลิกเลือกอาคารที่มีข้อมูลแผนที่ภายใน
+- [ ] สร้างตัวเลือกชั้น (**Floor Selector**) สำหรับสลับดูแต่ละชั้น และปุ่มย้อนกลับสู่แผนที่มหาวิทยาลัยรวม
+- [ ] ปรับมุมกล้องและแสงให้เหมาะกับการดูผังภายในอาคาร (ตัดมุม/ซ่อนชั้นด้านบนอัตโนมัติ)
+
+### Phase 3: การโต้ตอบและค้นหาภายในอาคาร
+- [ ] คลิกเลือกห้องเรียน ห้องปฏิบัติการ ห้องน้ำ ลิฟต์ บันได และจุดบริการ เพื่อดูรายละเอียด
+- [ ] เพิ่มช่องค้นหาชื่ออาคาร/เลขห้อง พร้อมโฟกัสกล้องไปยังชั้นและห้องนั้นโดยอัตโนมัติ
+- [ ] รองรับข้อมูล 2 ภาษา (`ไทย` / `EN`) สำหรับชื่อห้องและสิ่งอำนวยความสะดวกทั้งหมด
+
+### Phase 4: เพิ่มข้อมูลรายอาคารตามลำดับ
+- [ ] เริ่มต้นจากอาคารนำร่อง 1 อาคาร (Pilot Building) เพื่อทดสอบ workflow จาก Blender → GLB → Web
+- [ ] ขยายไปยังอาคารหลักและคณะต่าง ๆ ตามลำดับความสำคัญ
+
+| ลำดับ | รหัสอาคาร | อาคาร / คณะ | สถานะ |
+| :---: | :---: | :--- | :---: |
+| 1 | `81` | คณะวิศวกรรมศาสตร์ (อาคารนำร่อง — โมเดล 6 ชั้น `building_81_indoor.glb`) | 🚧 กำลังพัฒนา (สร้างโมเดล 3D แล้ว) |
+| 2 | `82–89` | คณะวิศวกรรมศาสตร์ (อาคารอื่น ๆ) | ⏳ รอดำเนินการ |
+| 3 | `23` | อาคารนวมินทรราชินี | ⏳ รอดำเนินการ |
+| 4 | `77` | อาคาร 40 ปี มจพ. และโรงอาหารกลาง | ⏳ รอดำเนินการ |
+| 5 | `42, 62–69` | วิทยาลัยเทคโนโลยีอุตสาหกรรม | ⏳ รอดำเนินการ |
+
+### Phase 5: ฟีเจอร์ต่อยอด (Future)
+- [ ] ระบบนำทางภายในอาคาร (Indoor Wayfinding) จากจุดหนึ่งไปยังอีกห้องหนึ่ง รวมถึงข้ามชั้นผ่านบันได/ลิฟต์
+- [ ] เชื่อมโยงโหมด WebXR (AR/VR) สำหรับสำรวจผังภายในอาคารแบบสมจริง

@@ -465,18 +465,39 @@ function App() {
       projectionMode = nextProjection
       activeCamera = nextProjection === 'perspective' ? perspectiveCamera : isometricCamera
       activeCamera.position.copy(oldPosition)
-      activeCamera.lookAt(oldTarget)
-      if (nextProjection === 'isometric' && modelReady) {
-        const bounds = new THREE.Box3().setFromObject(pivot)
-        const size = bounds.getSize(new THREE.Vector3())
-        const span = Math.max(size.x, size.y, size.z)
-        const aspect = mount.clientWidth / Math.max(mount.clientHeight, 1)
-        const halfH = span * (aspect < 1 ? 0.72 / Math.max(aspect, 0.52) : 0.72)
-        isometricCamera.left = -halfH * aspect
-        isometricCamera.right = halfH * aspect
-        isometricCamera.top = halfH
-        isometricCamera.bottom = -halfH
-        isometricCamera.updateProjectionMatrix()
+      if (isFirstPerson) {
+        activeCamera.rotation.order = 'YXZ'
+        activeCamera.rotation.y = fpYaw
+        activeCamera.rotation.x = fpPitch
+        activeCamera.rotation.z = 0
+        if (nextProjection === 'isometric') {
+          const aspect = mount.clientWidth / Math.max(mount.clientHeight, 1)
+          const halfH = 2.2 * indoorScale
+          isometricCamera.left = -halfH * aspect
+          isometricCamera.right = halfH * aspect
+          isometricCamera.top = halfH
+          isometricCamera.bottom = -halfH
+          isometricCamera.near = 0.02
+          isometricCamera.updateProjectionMatrix()
+        } else {
+          perspectiveCamera.near = 0.02
+          perspectiveCamera.updateProjectionMatrix()
+        }
+      } else {
+        activeCamera.lookAt(oldTarget)
+        if (nextProjection === 'isometric' && modelReady) {
+          const bounds = new THREE.Box3().setFromObject(activeRoot)
+          const size = bounds.getSize(new THREE.Vector3())
+          const span = Math.max(size.x, size.y, size.z)
+          const aspect = mount.clientWidth / Math.max(mount.clientHeight, 1)
+          const halfH = span * (aspect < 1 ? 0.72 / Math.max(aspect, 0.52) : 0.72)
+          isometricCamera.left = -halfH * aspect
+          isometricCamera.right = halfH * aspect
+          isometricCamera.top = halfH
+          isometricCamera.bottom = -halfH
+          isometricCamera.near = 0.1
+          isometricCamera.updateProjectionMatrix()
+        }
       }
       controls = new OrbitControls(activeCamera, renderer.domElement)
       controls.enableDamping = true
@@ -486,8 +507,11 @@ function App() {
       controls.minDistance = 5
       controls.maxDistance = 70
       controls.target.copy(oldTarget)
-      controls.update()
-      controls.saveState()
+      controls.enabled = !isFirstPerson
+      if (!isFirstPerson) {
+        controls.update()
+        controls.saveState()
+      }
       if (mapApiRef.current) mapApiRef.current.controls = controls
     }
 
@@ -652,8 +676,11 @@ function App() {
         document.exitPointerLock()
       }
       perspectiveCamera.rotation.set(0, 0, 0)
+      isometricCamera.rotation.set(0, 0, 0)
       perspectiveCamera.near = 0.1
       perspectiveCamera.updateProjectionMatrix()
+      isometricCamera.near = 0.1
+      isometricCamera.updateProjectionMatrix()
       scene.background = defaultBg
       scene.fog = activeRoot === indoorPivot ? new THREE.Fog('#faf6f2', 75, 220) : defaultFog
       controls.enabled = true
@@ -672,12 +699,16 @@ function App() {
         floorTopY = box.max.y
       }
       const eyeHeight = 1.65 * indoorScale
-      perspectiveCamera.position.set(0, floorTopY + eyeHeight, 0)
+      activeCamera.position.set(0, floorTopY + eyeHeight, 0)
       fpYaw = -Math.PI / 2
       fpPitch = 0
-      perspectiveCamera.rotation.order = 'YXZ'
-      perspectiveCamera.rotation.y = fpYaw
-      perspectiveCamera.rotation.x = fpPitch
+      activeCamera.rotation.order = 'YXZ'
+      activeCamera.rotation.y = fpYaw
+      activeCamera.rotation.x = fpPitch
+      perspectiveCamera.position.copy(activeCamera.position)
+      perspectiveCamera.rotation.copy(activeCamera.rotation)
+      isometricCamera.position.copy(activeCamera.position)
+      isometricCamera.rotation.copy(activeCamera.rotation)
     }
 
     const enterFirstPerson = () => {
@@ -808,7 +839,9 @@ function App() {
       perspectiveCamera.aspect = aspect
       perspectiveCamera.updateProjectionMatrix()
       const span = modelReady ? Math.max(...new THREE.Box3().setFromObject(activeRoot).getSize(new THREE.Vector3()).toArray()) : 22
-      const halfH = span * (aspect < 1 ? 0.72 / Math.max(aspect, 0.52) : 0.72)
+      const halfH = isFirstPerson
+        ? 2.2 * indoorScale
+        : span * (aspect < 1 ? 0.72 / Math.max(aspect, 0.52) : 0.72)
       isometricCamera.left = -halfH * aspect
       isometricCamera.right = halfH * aspect
       isometricCamera.top = halfH
@@ -942,16 +975,18 @@ function App() {
         const touchSens = 0.0045
         fpYaw -= dx * touchSens
         fpPitch = Math.max(-Math.PI / 2.2, Math.min(Math.PI / 2.2, fpPitch - dy * touchSens))
-        perspectiveCamera.rotation.y = fpYaw
-        perspectiveCamera.rotation.x = fpPitch
+        activeCamera.rotation.order = 'YXZ'
+        activeCamera.rotation.y = fpYaw
+        activeCamera.rotation.x = fpPitch
         return
       }
       if (document.pointerLockElement !== renderer.domElement) return
       const sensitivity = 0.0022
       fpYaw -= event.movementX * sensitivity
       fpPitch = Math.max(-Math.PI / 2.2, Math.min(Math.PI / 2.2, fpPitch - event.movementY * sensitivity))
-      perspectiveCamera.rotation.y = fpYaw
-      perspectiveCamera.rotation.x = fpPitch
+      activeCamera.rotation.order = 'YXZ'
+      activeCamera.rotation.y = fpYaw
+      activeCamera.rotation.x = fpPitch
     }
     const onKeyDown = (event: KeyboardEvent) => {
       const activeTag = document.activeElement?.tagName
@@ -1096,7 +1131,7 @@ function App() {
             (obj.name.endsWith('_Walls') || obj.name.endsWith('_Furniture') || obj.name.endsWith('_Ext_Facade'))
 
           const canMoveAxis = (dx: number, dz: number) => {
-            fpRayOrigin.set(perspectiveCamera.position.x, perspectiveCamera.position.y - 0.55 * indoorScale, perspectiveCamera.position.z)
+            fpRayOrigin.set(activeCamera.position.x, activeCamera.position.y - 0.55 * indoorScale, activeCamera.position.z)
             fpRayDir.set(dx, 0, dz).normalize()
             raycaster.set(fpRayOrigin, fpRayDir)
             const hits = raycaster.intersectObject(indoorPivot, true)
@@ -1113,15 +1148,15 @@ function App() {
           }
 
           if (Math.abs(fpMove.x) > 0.001 && canMoveAxis(fpMove.x, 0)) {
-            perspectiveCamera.position.x += fpMove.x * step
+            activeCamera.position.x += fpMove.x * step
           }
           if (Math.abs(fpMove.z) > 0.001 && canMoveAxis(0, fpMove.z)) {
-            perspectiveCamera.position.z += fpMove.z * step
+            activeCamera.position.z += fpMove.z * step
           }
         }
 
         // Center-screen raycast for [E] interact prompt
-        raycaster.setFromCamera(new THREE.Vector2(0, 0), perspectiveCamera)
+        raycaster.setFromCamera(new THREE.Vector2(0, 0), activeCamera)
         const hits = raycaster.intersectObject(indoorPivot, true)
         const maxInteract = 6.5 * indoorScale
         const targetHit = hits.find((h) => {

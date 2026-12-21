@@ -159,15 +159,16 @@
 @media (max-width: 1024px) {
   .topbar { height: 64px; padding: 0 20px; grid-template-columns: 1fr auto; }
   .topbar-center { display: none; }
-  .workspace { grid-template-columns: 270px minmax(0, 1fr); min-height: calc(100svh - 64px); }
-  .side-panel { padding: 32px 20px 20px; }
-  .map-stage { padding: 16px 16px 12px; }
-  .canvas-wrap { min-height: 440px; }
+  .workspace { grid-template-columns: 270px minmax(0, 1fr); min-height: calc(100svh - 64px); align-items: start; }
+  .side-panel { padding: 24px 18px 20px; max-height: calc(100svh - 64px); overflow-y: auto; }
+  .map-stage { padding: 14px 16px 12px; position: sticky; top: 0; height: calc(100svh - 64px); }
+  .canvas-wrap { min-height: 0; flex: 1; }
 }
 @media (max-width: 900px) {
   .workspace { display: flex; flex-direction: column; }
-  .map-stage { order: -1; padding: 12px 14px 10px; }
-  .canvas-wrap { min-height: 58svh; height: 58svh; }
+  .map-stage { order: -1; padding: 10px 12px 8px; position: static; height: auto; }
+  .canvas-wrap { min-height: 300px; height: calc(100svh - 156px); max-height: 64svh; flex: none; }
+  .side-panel { max-height: none; overflow-y: visible; }
   .map-controls { right: 12px; width: 42px; padding: 4px 0; }
   .map-controls button { width: 40px; height: 40px; font-size: 21px; touch-action: manipulation; }
   .map-controls button:last-child { font-size: 18px; }

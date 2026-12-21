@@ -108,3 +108,15 @@ npm run preview
 - [x] **การเคลื่อนที่ (`W` `A` `S` `D`) และฟิสิกส์ชนผนัง:** เดินหน้า/ถอยหลัง/เดินข้างภายในโถงและห้อง พร้อม Raycast Collision ป้องกันการเดินทะลุผนัง (`F0X_Walls`) และเฟอร์นิเจอร์ (`F0X_Furniture`)
 - [x] **การโต้ตอบด้วยปุ่ม `E` (Interact):** เล็งไปที่ห้อง บันได ห้องน้ำ หรือลิฟต์ (`Elevator_East_1` / `Elevator_East_2`) เพื่อแสดงข้อความ `[E]` แล้วกด `E` เพื่อดูข้อมูลห้องหรือขึ้น–ลงลิฟต์เปลี่ยนชั้น
 - [x] **การออกจากโหมดภายในตึกด้วยปุ่ม `Q`:** กด `Q` เพื่อปลด Pointer Lock และออกจากแผนที่ภายในอาคาร กลับสู่แผนที่มหาวิทยาลัยรวมได้ทันที พร้อมแถบ HUD แนะนำปุ่มควบคุม (`WASD` · `E` · `Q`)
+
+### Phase 7: แผนการแบ่งโครงสร้างโค้ด (Modular Architecture)
+แผนสำหรับแยกโค้ดออกจาก `src/App.tsx` เป็นโมดูลย่อยเพื่อให้ดูแลและขยายต่อได้ง่ายขึ้น:
+
+1. **ส่วนแผนที่ (`src/components/MapCanvas.tsx`):**
+   - จัดการ Three.js Scene, Lighting (`RoomEnvironment`, เงา), Renderer (`SRGBColorSpace`), กล้อง (`Perspective` / `Isometric` / `First-Person`), Raycasting, Collision และ WebXR (`AR/VR`)
+2. **ส่วนปุ่มต่างๆ และ HUD (`src/components/MapControls.tsx` / `FirstPersonHud.tsx`):**
+   - แถบด้านบน (สลับภาษา, รีเซ็ตมุมมอง), ปุ่มซูม, สวิตช์มุมมองกล้อง, ปุ่ม WebXR, รวมถึง HUD คีย์ลัด (`WASD`, `E`, `Q`), Crosshair และ Virtual Joystick สำหรับอุปกรณ์พกพา
+3. **ส่วนการเลือกชั้นและห้อง (`src/components/IndoorPanel.tsx`):**
+   - ตัวเลือกชั้น (`Floor_01`–`Floor_06` / ทั้งหมด), ปุ่มเปิด/ปิดเปลือกผนังอาคาร, ปุ่มควบคุมลิฟต์, ช่องค้นหาและปุ่มกดเลือกหมายเลขห้อง พร้อมกล่องแสดงสถานะ
+4. **ส่วนการดึง Model และข้อมูล (`src/services/modelLoader.ts` & `src/data/buildings.ts`):**
+   - จัดการ `GLTFLoader` + `DRACOLoader`, การ calibrate ขนาด/กึ่งกลางด้วย `Box3` และ `THREE.Group` Pivot, ระบบ lazy-load โมเดลภายในรายอาคาร (`src/assets/indoors/*.glb`) รวมถึงฐานข้อมูลชื่ออาคารและจุดสำคัญ (`buildingNames`, `landmarkNames`)
